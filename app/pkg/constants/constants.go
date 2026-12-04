@@ -1,11 +1,8 @@
 package constants
 
-//Env var keys
-
+// Env var keys
 const (
-	DatabaseUser          = "DATABASE_USER"
-	DatabasePassword      = "DATABASE_PASSWORD"
-	DatabaseName          = "DATABASE_NAME"
+	SQLitePath            = "SQLITE_PATH"
 	ServerPort            = "SERVER_PORT"
 	Env                   = "ENV"
 	GeminiApiKey          = "GOOGLE_AI_STUDIO_GEMINI_API_KEY"

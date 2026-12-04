@@ -1,3 +1,4 @@
+// Package coach
 package coach
 
 import (
@@ -18,14 +19,19 @@ import (
 	"github.com/rotisserie/eris"
 )
 
+type ctxKey string
+
 const (
-	CoachTmpl                    = "coach"
-	AssessmentChunkMaxCharLength = 2000
-	CtxSessionID                 = "SessionID"
+	CoachTmpl                           = "coach"
+	AssessmentChunkMaxCharLength        = 2000
+	CtxSessionID                 ctxKey = "SessionID"
 )
 
 type CoachService interface {
-	Assessment(ctx context.Context, chatID int64, days int) error
+	StartSession(ctx context.Context, chatID int64) error
+	HandleReply(ctx context.Context, chatID int64, input string) error
+	RunSession(ctx context.Context, sessionID string) error
+	CancelSession(ctx context.Context, chatID int64) error
 }
 
 type Service struct {
@@ -55,26 +61,47 @@ func NewService(
 	}
 }
 
-func (s *Service) Assessment(ctx context.Context, chatID int64, days int) error {
-	//TODO: añadir el analisis por semana en lugar de un todo
-	var data AssessmentData
-
-	data.Days = days
-
+func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 	sessionID := helper.TinyUuid()
 
 	ctx = context.WithValue(ctx, CtxSessionID, sessionID)
 
-	customer, err := s.customerServ.GetCustomer(ctx, chatID)
-
-	if err != nil {
-		return eris.Wrap(err, "Error fetching customer")
+	errorFeedback := vendor.OutgoingMessage{
+		ChatID:    chatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nError ocurred while starting the coach session", sessionID),
+		ParseMode: vendor.TelegramMarkdownV2,
 	}
 
-	data.Profile = customer
+	customer, err := s.customerServ.GetCustomer(ctx, chatID)
+	if err != nil {
+		s.logger.Error(
+			"Failed to fetch customer",
+			"session_id", sessionID,
+			"chat_id", chatID,
+			"error", err,
+		)
+
+		errorFeedback := vendor.OutgoingMessage{
+			ChatID:    chatID,
+			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nError occurred while starting the coach session", sessionID),
+			ParseMode: vendor.TelegramMarkdownV2,
+		}
+
+		if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
+			s.logger.Error(
+				"Failed to send error feedback message",
+				"session_id", sessionID,
+				"chat_id", chatID,
+				"error", sendErr,
+			)
+		}
+
+		return eris.Wrap(err, "fetch customer")
+	}
+
+	/* data.Profile = customer
 
 	meals, err := s.collectMeals(ctx, &data)
-
 	if err != nil {
 		return err
 	}
@@ -84,7 +111,6 @@ func (s *Service) Assessment(ctx context.Context, chatID int64, days int) error 
 	//assessment, err := s.assessmentRepo.GetByID(ctx, 3)
 
 	assessment, err := s.aiAssessment(ctx, &data)
-
 	if err != nil {
 		return err
 	}
@@ -129,7 +155,7 @@ func (s *Service) Assessment(ctx context.Context, chatID int64, days int) error 
 
 	if err := s.bot.SendMessage(ctx, message); err != nil {
 		return eris.Wrap(err, "Error sending the coach assessment")
-	}
+	}*/
 
 	return nil
 }
@@ -146,14 +172,13 @@ func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*Di
 	}
 
 	loc, err := time.LoadLocation(constants.TimeLocationMadrid)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Error loading location")
 	}
 
 	now := time.Now().In(loc)
 
-	//The fist date I've added meals is 2026-06-25
+	// The fist date I've added meals is 2026-06-25
 	targetDate := time.Date(2026, time.June, 25, 0, 0, 0, 0, loc)
 
 	if data.Days > 0 {
@@ -168,7 +193,6 @@ func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*Di
 
 	for day := daysElapsed; day >= 0; day-- {
 		meals, err := s.mealServ.Get(ctx, data.Profile, day)
-
 		if err != nil {
 			return nil, eris.Wrapf(err, "Error fetching meals in day: %d", day)
 		}
@@ -186,7 +210,6 @@ func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*Di
 
 func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Assessment, error) {
 	tmpl, err := template.New(CoachTmpl).Parse(prompts.NutritionCoachPromptTmpl)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Error loading the prompt.tmpl file")
 	}
@@ -194,7 +217,6 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 	var tmplBuff bytes.Buffer
 
 	err = tmpl.Execute(&tmplBuff, data)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Error parsing prompt.tmpl file")
 	}
@@ -212,7 +234,6 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 	}
 
 	aiRes, err := s.aiServ.Ask(prompt)
-
 	if err != nil {
 		if errors.Is(err, vendor.ErrAISpikeDemand) {
 			feedback = vendor.OutgoingMessage{

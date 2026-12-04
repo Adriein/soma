@@ -8,7 +8,7 @@ import (
 	"github.com/adriein/soma/app/internal"
 	"github.com/adriein/soma/app/internal/server"
 	"github.com/adriein/soma/app/pkg/constants"
-	_ "github.com/lib/pq"
+	_ "modernc.org/sqlite"
 )
 
 func main() {

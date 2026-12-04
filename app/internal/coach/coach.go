@@ -7,6 +7,41 @@ import (
 	"github.com/adriein/soma/app/internal/meal"
 )
 
+type State string
+
+const (
+	StateAwaitingDays   State = "awaiting_days"
+	StateAwaitingNotes  State = "awaiting_notes"
+	StateAwaitingAction State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
+	StateCompleted      State = "completed"
+)
+
+type Role string
+
+const (
+	RoleUser Role = "user"
+	RoleBot  Role = "bot"
+)
+
+type Turn struct {
+	ID           int    `json:"id"`
+	AssessmentID int    `json:"assessmentId"`
+	Role         Role   `json:"role"` // "bot" or "user"
+	Text         string `json:"text"`
+	Timestamp    int64  `json:"timestamp"`
+}
+
+type Session struct {
+	ID         int       `json:"id"`
+	Slug       string    `json:"slug"` // tiny UUID needle, e.g. "c_94b1e2a7"
+	ChatID     int64     `json:"chatId"`
+	State      State     `json:"state"`
+	EvalDays   int       `json:"evalDays,omitempty"`
+	Transcript []Turn    `json:"transcript"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
 type Assessment struct {
 	ID      int
 	Content string

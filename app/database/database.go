@@ -1,3 +1,4 @@
+// Package database
 package database
 
 import (
@@ -5,23 +6,41 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/adriein/soma/app/pkg/constants"
 	"github.com/rotisserie/eris"
 )
 
 func New() *sql.DB {
-	databaseDsn := fmt.Sprintf(
-		"postgresql://%s:%s@localhost:5432/%s?sslmode=disable",
-		os.Getenv(constants.DatabaseUser),
-		os.Getenv(constants.DatabasePassword),
-		os.Getenv(constants.DatabaseName),
+	dbPath := os.Getenv(constants.SQLitePath)
+
+	if dbPath == "" {
+		dbPath = "./soma.db"
+	}
+
+	if dir := filepath.Dir(dbPath); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Fatal(err.Error())
+		}
+	}
+
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)",
+		dbPath,
 	)
 
-	database, dbConnErr := sql.Open("postgres", databaseDsn)
-
+	database, dbConnErr := sql.Open("sqlite", dsn)
 	if dbConnErr != nil {
 		log.Fatal(dbConnErr.Error())
+	}
+
+	// Safe baseline for a single *sql.DB handle; test higher read concurrency if needed.
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
+
+	if pingErr := database.Ping(); pingErr != nil {
+		log.Fatal(pingErr.Error())
 	}
 
 	return database

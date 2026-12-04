@@ -41,9 +41,7 @@ func NewApp() *App {
 	}
 
 	checker := helper.NewEnvVarChecker(
-		constants.DatabaseUser,
-		constants.DatabasePassword,
-		constants.DatabaseName,
+		constants.SQLitePath,
 		constants.ServerPort,
 		constants.Env,
 		constants.GeminiApiKey,
