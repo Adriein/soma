@@ -31,7 +31,7 @@ const (
 type CoachService interface {
 	StartSession(ctx context.Context, chatID int64) error
 	HandleReply(ctx context.Context, chatID int64, input string) error
-	RunSession(ctx context.Context, sessionID string) error
+	RunSession(ctx context.Context, chatID int64) error
 	CancelSession(ctx context.Context, chatID int64) error
 }
 
@@ -118,6 +118,11 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 		State:  StateAwaitingDays,
 		Transcript: []Turn{
 			{
+				Role:      RoleUser,
+				Text:      "/assessment",
+				Timestamp: helper.Timestamp(),
+			},
+			{
 				Role:      RoleBot,
 				Text:      startingQuestion.Text,
 				Timestamp: helper.Timestamp(),
@@ -135,64 +140,6 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 		return eris.Wrap(err, "Save coach session")
 	}
-
-	/* data.Profile = customer
-
-	meals, err := s.collectMeals(ctx, &data)
-	if err != nil {
-		return err
-	}
-
-	data.Diet = meals
-
-	//assessment, err := s.assessmentRepo.GetByID(ctx, 3)
-
-	assessment, err := s.aiAssessment(ctx, &data)
-	if err != nil {
-		return err
-	}
-
-	s.logger.Debug(assessment.Content)
-
-	if err := s.assessmentRepo.Save(ctx, assessment); err != nil {
-		return eris.Wrap(err, "Error saving the ai generated assessment")
-	}
-
-	if len(assessment.Content) >= vendor.TelegramMaxMessageCharLength {
-		messageChunks := helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
-
-		for _, chunk := range messageChunks {
-			message := vendor.OutgoingMessage{
-				ChatID:    data.Profile.TelegramChatID,
-				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(chunk)),
-				ParseMode: vendor.TelegramMarkdownV2,
-			}
-
-			if err := helper.ValidateMarkdownV2(message.Text); err != nil {
-				return eris.Wrap(err, "Error in markdown validation")
-			}
-
-			if err := s.bot.SendMessage(ctx, message); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	}
-
-	message := vendor.OutgoingMessage{
-		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(assessment.Content)),
-		ParseMode: vendor.TelegramMarkdownV2,
-	}
-
-	if err := helper.ValidateMarkdownV2(message.Text); err != nil {
-		return eris.Wrap(err, "Error in markdown validation")
-	}
-
-	if err := s.bot.SendMessage(ctx, message); err != nil {
-		return eris.Wrap(err, "Error sending the coach assessment")
-	}*/
 
 	return nil
 }
@@ -222,9 +169,9 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 	session.Transcript = append(session.Transcript, Turn{
 		Role:      RoleUser,
 		Text:      input,
-		Timestamp: time.Now().UTC().Unix(),
+		Timestamp: helper.Timestamp(),
 	})
-
+	// TODO: controlar que pasa si no esta en StateAwaitingDays la session
 	switch session.State {
 	case StateAwaitingDays:
 		days, convErr := strconv.Atoi(strings.TrimSpace(input))
@@ -242,29 +189,112 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 				return err
 			}
 		}
+	}
 
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		s.logger.Error(
+			"Failed to save coach session",
+			"session_id", session.Slug,
+			"chat_id", chatID,
+			"error", err,
+		)
+
+		return eris.Wrap(err, "Save coach session")
+	}
+
+	return nil
+}
+
+func (s *Service) RunSession(ctx context.Context, chatID int64) error {
+	session, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, ErrSessionNotFound) {
+			noSessionMsg := vendor.OutgoingMessage{
+				ChatID:    chatID,
+				Text:      "*SomaBot*\n\nNo tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
+				ParseMode: vendor.TelegramMarkdownV2,
+			}
+
+			if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
+				return eris.Wrap(sendErr, "Send no active session feedback")
+			}
+
+			return nil
+		}
+
+		return eris.Wrap(err, "Get active session")
+	}
+
+	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
+
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleUser,
+		Text:      "/run",
+		Timestamp: helper.Timestamp(),
+	})
+
+	switch session.State {
 	case StateAwaitingAction:
-		action := strings.ToLower(strings.TrimSpace(input))
-		switch action {
-		case "run":
-			session.State = StateCompleted
+		session.State = StateCompleted
 
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\nIniciando el análisis\\.\\.\\.", session.Slug)
-			if err := s.sendBotTurn(ctx, session, reply); err != nil {
-				return err
-			}
-		case "cancel":
-			session.State = StateCompleted
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nIniciando el análisis\\.\\.\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
 
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\nSesión cancelada\\.", session.Slug)
-			if err := s.sendBotTurn(ctx, session, reply); err != nil {
-				return err
+		//TODO: falta log de errores porque es el chunk viejo de codigo
+		meals, err := s.collectMeals(ctx, &data)
+		if err != nil {
+			return err
+		}
+
+		assessment, err := s.aiAssessment(ctx, &data)
+		if err != nil {
+			return err
+		}
+
+
+		if len(assessment.Content) >= vendor.TelegramMaxMessageCharLength {
+			messageChunks := helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
+
+			for _, chunk := range messageChunks {
+				message := vendor.OutgoingMessage{
+					ChatID:    data.Profile.TelegramChatID,
+					Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(chunk)),
+					ParseMode: vendor.TelegramMarkdownV2,
+				}
+
+				if err := helper.ValidateMarkdownV2(message.Text); err != nil {
+					return eris.Wrap(err, "Error in markdown validation")
+				}
+
+				if err := s.bot.SendMessage(ctx, message); err != nil {
+					return err
+				}
 			}
-		default:
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\nOpción no reconocida\\. Responde *run* para evaluar o *cancel* para cancelar\\.", session.Slug)
-			if err := s.sendBotTurn(ctx, session, reply); err != nil {
-				return err
-			}
+
+			return nil
+		}
+
+		message := vendor.OutgoingMessage{
+			ChatID:    data.Profile.TelegramChatID,
+			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(assessment.Content)),
+			ParseMode: vendor.TelegramMarkdownV2,
+		}
+
+		if err := helper.ValidateMarkdownV2(message.Text); err != nil {
+			return eris.Wrap(err, "Error in markdown validation")
+		}
+
+		if err := s.bot.SendMessage(ctx, message); err != nil {
+			return eris.Wrap(err, "Error sending the coach assessment")
+		}
+
+	// TODO: Controlar que pasa cuando no esta la session en StateAwaitingAction, no es correcto esta reply
+	default:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nOpción no reconocida\\. Responde *run* para evaluar o *cancel* para cancelar\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
 		}
 	}
 
