@@ -30,6 +30,10 @@ type App struct {
 }
 
 func NewApp() *App {
+	if err := helper.SetTimeZone("Europe/Madrid"); err != nil {
+		log.Fatal(err.Error())
+	}
+
 	env := os.Getenv(constants.Env)
 
 	if env != constants.Prod {
@@ -92,7 +96,6 @@ func initLogger(env string) *slog.Logger {
 	}
 
 	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
-
 }
 
 func initModules(db *sql.DB, logger *slog.Logger) *Modules {
@@ -105,9 +108,9 @@ func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 
 	mealServ := meal.NewService(fsApi)
 
-	assessmentRepo := coach.NewPgAssessmentRepository(db)
+	sessionRepo := coach.NewSQLiteSessionRepository(db)
 
-	coachServ := coach.NewService(customerServ, mealServ, aiAPI, assessmentRepo, telegram, logger)
+	coachServ := coach.NewService(customerServ, mealServ, aiAPI, sessionRepo, telegram, logger)
 
 	worker := worker.New(customerServ, coachServ, logger, telegram)
 

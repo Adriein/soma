@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 
 	"github.com/adriein/soma/app/internal/coach"
@@ -34,7 +33,6 @@ func New(
 	logger *slog.Logger,
 	telegram vendor.Bot,
 ) *Worker {
-
 	ch := make(chan vendor.TelegramUpdate, 20)
 
 	return &Worker{
@@ -85,24 +83,24 @@ func (w *Worker) handleUpdate(ctx context.Context, update vendor.TelegramUpdate)
 	switch command {
 	case StartWorkerCommand:
 		err := w.handleConnect(ctx, update)
-
 		if err != nil {
 			w.logger.Error("Failed connection", "error_details", eris.ToJSON(err, true))
 		}
 	case AuthWorkerCommand:
 		err := w.handleExchangeToken(ctx, update, args)
-
 		if err != nil {
 			w.logger.Error(eris.ToString(err, true))
 		}
 	case AssessmentWorkerCommand:
 		err := w.handleAssessment(ctx, update, args)
-
 		if err != nil {
 			w.logger.Error(eris.ToString(err, true))
 		}
 	default:
-		w.logger.Error(fmt.Sprintf("Command %s not implemented", command))
+		err := w.handleReply(ctx, update)
+		if err != nil {
+			w.logger.Error(eris.ToString(err, true))
+		}
 	}
 }
 
@@ -118,17 +116,12 @@ func (w *Worker) handleExchangeToken(ctx context.Context, update vendor.Telegram
 
 func (w *Worker) handleAssessment(ctx context.Context, update vendor.TelegramUpdate, args []string) error {
 	if len(args) == 1 {
-		return w.coachServ.Assessment(ctx, update.Message.Chat.ID, 0)
+		return w.coachServ.StartSession(ctx, update.Message.Chat.ID)
 	}
 
-	daysArg := args[1]
+	return nil
+}
 
-	days, err := strconv.Atoi(daysArg)
-
-	if err != nil {
-		return eris.Wrapf(err, "Error converting days arg: %s to int", daysArg)
-	}
-
-	return w.coachServ.Assessment(ctx, update.Message.Chat.ID, days)
-
+func (w *Worker) handleReply(ctx context.Context, update vendor.TelegramUpdate) error {
+	return w.coachServ.HandleReply(ctx, update.Message.Chat.ID, update.Message.Text)
 }

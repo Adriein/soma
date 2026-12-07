@@ -1,3 +1,4 @@
+// Package coach
 package coach
 
 import (
@@ -11,7 +12,6 @@ type State string
 
 const (
 	StateAwaitingDays   State = "awaiting_days"
-	StateAwaitingNotes  State = "awaiting_notes"
 	StateAwaitingAction State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
 	StateCompleted      State = "completed"
 )
