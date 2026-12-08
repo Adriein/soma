@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/adriein/soma/app/internal"
-	"github.com/adriein/soma/app/internal/server"
-	"github.com/adriein/soma/app/pkg/constants"
 	_ "modernc.org/sqlite"
 )
 
@@ -15,13 +15,14 @@ func main() {
 	app := internal.NewApp()
 
 	if len(os.Args) < 2 {
-		worker := app.Modules.Worker
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
 
-		worker.Start(ctx)
+		app.Modules.Worker.Start(ctx)
+		app.Logger.Info("Soma worker started")
 
-		server.New(os.Getenv(constants.ServerPort))
+		<-ctx.Done()
+		app.Logger.Info("Shutting down Soma worker")
 
 		return
 	}

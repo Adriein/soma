@@ -46,7 +46,6 @@ func NewApp() *App {
 
 	checker := helper.NewEnvVarChecker(
 		constants.SQLitePath,
-		constants.ServerPort,
 		constants.Env,
 		constants.GeminiApiKey,
 		constants.TelegramBotApiToken,
@@ -103,7 +102,7 @@ func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 	fsApi := vendor.NewFatSecret()
 	aiAPI := vendor.NewGemini()
 
-	customerRepo := customer.NewPgCustomerRepository(db)
+	customerRepo := customer.NewSQLiteCustomerRepository(db)
 	customerServ := customer.NewService(fsApi, telegram, customerRepo)
 
 	mealServ := meal.NewService(fsApi)

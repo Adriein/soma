@@ -31,12 +31,14 @@ type Content struct {
 type Schema struct {
 	Type        string            `json:"type,omitempty"`
 	Description string            `json:"description,omitempty"`
+	Enum        []string          `json:"enum,omitempty"`
 	Properties  map[string]Schema `json:"properties,omitempty"`
 	Items       *Schema           `json:"items,omitempty"`
 	Required    []string          `json:"required,omitempty"`
 }
 
 type GenerationConfig struct {
+	Temperature      float64 `json:"temperature,omitempty"`
 	ResponseMimeType string  `json:"responseMimeType,omitempty"`
 	ResponseSchema   *Schema `json:"responseSchema,omitempty"`
 }
@@ -128,31 +130,34 @@ func coachResponseSchema() *Schema {
 		Type: "OBJECT",
 		Properties: map[string]Schema{
 			"macrosAndMuscle": {
-				Type: "OBJECT",
+				Type:        "OBJECT",
+				Description: "Evaluation of protein intake, calories, and muscle protein synthesis.",
 				Properties: map[string]Schema{
-					"proteinAndCaloriesSummary": {Type: "STRING"},
-					"proteinSynthesisReached":   {Type: "BOOLEAN"},
-					"justification":             {Type: "STRING"},
+					"proteinAndCaloriesSummary": {Type: "STRING", Description: "Brief summary of total protein and calorie intake relative to muscle hypertrophy goals."},
+					"proteinSynthesisReached":   {Type: "BOOLEAN", Description: "True if daily protein intake reaches the threshold for muscle protein synthesis (~1.6-2.2g/kg)."},
+					"justification":             {Type: "STRING", Description: "Scientific explanation supporting the assessment."},
 				},
 				Required: []string{"proteinAndCaloriesSummary", "proteinSynthesisReached", "justification"},
 			},
 			"microbiotaAndLongevity": {
-				Type: "OBJECT",
+				Type:        "OBJECT",
+				Description: "Evaluation of gut microbiota diversity, prebiotics, polyphenols, and circadian nutrition.",
 				Properties: map[string]Schema{
-					"distinctPlantsCount":      {Type: "INTEGER"},
-					"fibersAndPolyphenols":     {Type: "ARRAY", Items: &Schema{Type: "STRING"}},
-					"circadianAndInflammation": {Type: "STRING"},
+					"distinctPlantsCount":      {Type: "INTEGER", Description: "Count of distinct plant foods consumed across the analyzed days."},
+					"fibersAndPolyphenols":     {Type: "ARRAY", Description: "Key prebiotic fibers, fermented foods, and polyphenols identified.", Items: &Schema{Type: "STRING"}},
+					"circadianAndInflammation": {Type: "STRING", Description: "Assessment of fat ratios, glycemic load, systemic inflammation, and eating window relative to sleep."},
 				},
 				Required: []string{"distinctPlantsCount", "fibersAndPolyphenols", "circadianAndInflammation"},
 			},
 			"calorieAssessment": {
-				Type: "OBJECT",
+				Type:        "OBJECT",
+				Description: "Caloric sufficiency evaluation and concrete food adjustments.",
 				Properties: map[string]Schema{
-					"estimatedDailyTargetKcal": {Type: "INTEGER"},
-					"estimatedIntakeKcal":      {Type: "INTEGER"},
-					"sufficientForGoals":       {Type: "BOOLEAN"},
-					"adjustmentExplanation":    {Type: "STRING"},
-					"foodsToAddOrRemove":       {Type: "ARRAY", Items: &Schema{Type: "STRING"}},
+					"estimatedDailyTargetKcal": {Type: "INTEGER", Description: "Estimated daily caloric target in kcal for the user's goals and activity."},
+					"estimatedIntakeKcal":      {Type: "INTEGER", Description: "Estimated average daily caloric intake in kcal from the logged meals."},
+					"sufficientForGoals":       {Type: "BOOLEAN", Description: "True if current caloric intake is sufficient to achieve the user's goals."},
+					"adjustmentExplanation":    {Type: "STRING", Description: "Clear explanation of whether calories should increase, decrease, or stay the same, including the exact kcal delta."},
+					"foodsToAddOrRemove":       {Type: "ARRAY", Description: "Specific foods and gram quantities to add or remove to achieve the caloric target.", Items: &Schema{Type: "STRING"}},
 				},
 				Required: []string{
 					"estimatedDailyTargetKcal",
@@ -163,20 +168,21 @@ func coachResponseSchema() *Schema {
 				},
 			},
 			"actionPlan": {
-				Type: "ARRAY",
+				Type:        "ARRAY",
+				Description: "Concrete, prioritized nutritional substitutions, reductions, or additions.",
 				Items: &Schema{
 					Type: "OBJECT",
 					Properties: map[string]Schema{
-						"type":           {Type: "STRING", Description: "remove, substitute, or add_on"},
-						"recommendation": {Type: "STRING"},
-						"justification":  {Type: "STRING"},
+						"type":           {Type: "STRING", Enum: []string{"remove", "substitute", "add_on"}, Description: "Action category: remove, substitute, or add_on."},
+						"recommendation": {Type: "STRING", Description: "Hyper-specific, actionable food recommendation respecting all dietary restrictions."},
+						"justification":  {Type: "STRING", Description: "Clear scientific justification in plain language."},
 					},
 					Required: []string{"type", "recommendation", "justification"},
 				},
 			},
 			"routine": {
 				Type:        "OBJECT",
-				Description: "Optional workout routine tailored to user preferences when requested or helpful",
+				Description: "Optional workout routine; omit unless training adjustments are requested or clearly beneficial for a detected intake/training mismatch.",
 				Properties: map[string]Schema{
 					"focus":  {Type: "STRING"},
 					"warmup": {Type: "STRING"},
@@ -196,7 +202,7 @@ func coachResponseSchema() *Schema {
 				},
 				Required: []string{"focus", "warmup", "exercises", "finisher"},
 			},
-			"finalComment": {Type: "STRING"},
+			"finalComment": {Type: "STRING", Description: "Pragmatic overall assessment explicitly stating whether caloric intake is sufficient for the user's goals."},
 		},
 		Required: []string{
 			"macrosAndMuscle",
@@ -225,6 +231,7 @@ func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*C
 			},
 		},
 		GenerationConfig: &GenerationConfig{
+			Temperature:      0.3,
 			ResponseMimeType: "application/json",
 			ResponseSchema:   coachResponseSchema(),
 		},

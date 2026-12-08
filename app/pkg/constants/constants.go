@@ -3,7 +3,6 @@ package constants
 // Env var keys
 const (
 	SQLitePath            = "SQLITE_PATH"
-	ServerPort            = "SERVER_PORT"
 	Env                   = "ENV"
 	GeminiApiKey          = "GOOGLE_AI_STUDIO_GEMINI_API_KEY"
 	TelegramBotApiToken   = "TELEGRAM_BOT_API_TOKEN"

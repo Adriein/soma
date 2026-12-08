@@ -15,15 +15,15 @@ type CustomerRepository interface {
 	GetByTelegramChatID(ctx context.Context, chatID int64) (*Customer, error)
 }
 
-type PgCustomerRepsitory struct {
+type SQLiteCustomerRepository struct {
 	connection *sql.DB
 }
 
-func NewPgCustomerRepository(c *sql.DB) *PgCustomerRepsitory {
-	return &PgCustomerRepsitory{connection: c}
+func NewSQLiteCustomerRepository(c *sql.DB) *SQLiteCustomerRepository {
+	return &SQLiteCustomerRepository{connection: c}
 }
 
-func (r *PgCustomerRepsitory) Save(ctx context.Context, customer *Customer) error {
+func (r *SQLiteCustomerRepository) Save(ctx context.Context, customer *Customer) error {
 	query := `
 		INSERT INTO so_users (
 			sou_telegram_chat_id,
@@ -34,14 +34,14 @@ func (r *PgCustomerRepsitory) Save(ctx context.Context, customer *Customer) erro
 			sou_date_add,
 			sou_date_upd
 		)
-		VALUES ($1, $2, $3, $4, $5, TIMEZONE('UTC', NOW()), TIMEZONE('UTC', NOW()))
+		VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))
 		ON CONFLICT (sou_telegram_chat_id)
 		DO UPDATE SET
 			sou_name           = EXCLUDED.sou_name,
 			sou_token          = EXCLUDED.sou_token,
 			sou_token_secret   = EXCLUDED.sou_token_secret,
 			sou_token_verifier = EXCLUDED.sou_token_verifier,
-			sou_date_upd       = TIMEZONE('UTC', NOW());
+			sou_date_upd       = datetime('now');
 	`
 
 	_, err := r.connection.ExecContext(
@@ -61,7 +61,7 @@ func (r *PgCustomerRepsitory) Save(ctx context.Context, customer *Customer) erro
 	return nil
 }
 
-func (r *PgCustomerRepsitory) GetByTelegramChatID(ctx context.Context, chatID int64) (*Customer, error) {
+func (r *SQLiteCustomerRepository) GetByTelegramChatID(ctx context.Context, chatID int64) (*Customer, error) {
 	query := `
 		SELECT
 			sou_id,
@@ -71,7 +71,7 @@ func (r *PgCustomerRepsitory) GetByTelegramChatID(ctx context.Context, chatID in
 			sou_token_secret,
 			sou_token_verifier
 		FROM so_users
-		WHERE sou_telegram_chat_id = $1
+		WHERE sou_telegram_chat_id = ?
 	`
 
 	var customer Customer

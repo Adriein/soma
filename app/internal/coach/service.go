@@ -306,6 +306,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		data := AssessmentData{
 			Days:    session.EvalDays,
 			Profile: cust,
+			Plan:    strings.TrimSpace(prompts.InitialPlan),
 		}
 
 		meals, err := s.collectMeals(ctx, &data)

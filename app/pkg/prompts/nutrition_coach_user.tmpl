@@ -1,18 +1,26 @@
 <perfil_usuario>
 - Edad/Género: Hombre, nacido 30 julio 1991, 69kg de peso, 183 cm de altura.
-- Objetivos: Mantener/ganar masa muscular manteniendo el procentaje mas bajo posible de grasa, optimizar microbiota (eje intestino-cerebro), maximizar marcadores de longevidad, reducir inflamación sistémica.
-- Restricciones Alimentarias: Preferiblemente SIN GLUTEN (Gluten-Free) y SIN LACTOSA (Lactose-Free), no hay intolerancia pero vengo de un contexto de inflamación.
-- Preferencias de Frutas: Excluir completamente el mango, sandía y melón
-- Actividad: 3 días fuerza, 1 dia cardio, 2 dias EMOM con kettlebell, 1 dia descanso. En invierno 5 dias 8k pasos y 2 dias 12k pasos, en verano 5 dias 3k pasos y 2 dias 12k pasos
-- Descanso: Cada día voy a dormir entre 23:50 - 00:30 y me levanto 08:00
-- Contornos: pecho: 101 cm, cintura: 71 cm, cadera: 86 cm, pierna (quadriceps): 53.5 cm, gemelo: 36 cm, biceps (contraido): 35 cm
+- Objetivos: Mantener/ganar masa muscular manteniendo el porcentaje más bajo posible de grasa, optimizar microbiota (eje intestino-cerebro), maximizar marcadores de longevidad, reducir inflamación sistémica.
+- Restricciones Alimentarias: Preferiblemente SIN GLUTEN (Gluten-Free) y SIN LACTOSA (Lactose-Free); no hay intolerancia pero viene de un contexto de inflamación.
+- Preferencias de Frutas: Excluir completamente el mango, sandía y melón.
+- Relación con la Comida: Le gusta disfrutar de la comida; admite pequeñas satisfacciones puntuales si no son excesivas en proporción al total.
+- Actividad: 3 días fuerza, 1 día cardio, 2 días EMOM con kettlebell, 1 día descanso. En invierno 5 días 8k pasos y 2 días 12k pasos; en verano 5 días 3k pasos y 2 días 12k pasos.
+- Descanso: Cada día se acuesta entre 23:50 - 00:30 y se levanta a las 08:00.
+- Contornos: pecho: 101 cm, cintura: 71 cm, cadera: 86 cm, pierna (cuádriceps): 53.5 cm, gemelo: 36 cm, bíceps (contraído): 35 cm.
 </perfil_usuario>
-
-{{range .Diet}}
-<datos_del_dia fecha="{{.Date.Format "2006-01-02"}}">
+{{if .Plan}}
+<plan_base>
+{{.Plan}}
+</plan_base>
+{{end}}
+<diario_comidas>
+{{range .Diet}}{{if .Meals}}<datos_del_dia fecha="{{.Date.Format "2006-01-02"}}">
 - Ventana de Alimentación: 00:00 a 20:00
 - Comidas consumidas:
 {{range .Meals}}  - {{.}}
-{{end}}
-</datos_del_dia>
-{{end}}
+{{end}}</datos_del_dia>
+{{end}}{{end}}</diario_comidas>
+
+<tarea>
+Basándote exclusivamente en <perfil_usuario> y en los días con comidas registradas dentro de <diario_comidas>, realiza la evaluación nutricional, de microbiota, cronobiología y balance calórico completa siguiendo todas tus reglas y el esquema JSON requerido.
+</tarea>

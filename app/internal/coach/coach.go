@@ -57,5 +57,6 @@ type AssessmentData struct {
 	Days    int
 	Profile *customer.Customer
 	Diet    []*DiaryEntry
+	Plan    string
 	Sources string
 }
