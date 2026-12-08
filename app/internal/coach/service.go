@@ -240,7 +240,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 				s.logger.Error(
 					"Failed sending domain error feedback",
 					"chat_id", chatID,
-					"error", err,
+					"error", sendErr,
 				)
 
 				return eris.Wrap(sendErr, "Send no active session feedback")
@@ -248,6 +248,12 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 
 			return nil
 		}
+
+		s.logger.Error(
+			"Failed to fetch active coach session",
+			"chat_id", chatID,
+			"error", err,
+		)
 
 		return eris.Wrap(err, "Get active session")
 	}
@@ -262,66 +268,105 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 
 	switch session.State {
 	case StateAwaitingAction:
-		session.State = StateCompleted
+		cust, err := s.customerServ.GetCustomer(ctx, chatID)
+		if err != nil {
+			s.logger.Error(
+				"Failed to fetch customer",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", err,
+			)
+
+			errorFeedback := vendor.OutgoingMessage{
+				ChatID:    chatID,
+				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nError al iniciar el análisis", session.Slug),
+				ParseMode: vendor.TelegramMarkdownV2,
+			}
+
+			if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
+				s.logger.Error(
+					"Failed to send error feedback message",
+					"session_id", session.Slug,
+					"chat_id", chatID,
+					"error", sendErr,
+				)
+
+				return eris.Wrap(sendErr, "Send error feedback")
+			}
+
+			return eris.Wrap(err, "Fetch customer")
+		}
 
 		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nIniciando el análisis\\.\\.\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
 
-		// TODO: falta log de errores porque es el chunk viejo de codigo
+		data := AssessmentData{
+			Days:    session.EvalDays,
+			Profile: cust,
+		}
+
 		meals, err := s.collectMeals(ctx, &data)
 		if err != nil {
+			s.logger.Error(
+				"Failed to collect meals",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", err,
+			)
+
 			return err
 		}
+
+		data.Diet = meals
 
 		assessment, err := s.aiAssessment(ctx, &data)
 		if err != nil {
+			s.logger.Error(
+				"Failed to run AI assessment",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", err,
+			)
+
 			return err
 		}
 
+		var chunks []string
 		if len(assessment.Content) >= vendor.TelegramMaxMessageCharLength {
-			messageChunks := helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
+			chunks = helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
+		} else {
+			chunks = []string{assessment.Content}
+		}
 
-			for _, chunk := range messageChunks {
-				message := vendor.OutgoingMessage{
-					ChatID:    data.Profile.TelegramChatID,
-					Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(chunk)),
-					ParseMode: vendor.TelegramMarkdownV2,
-				}
+		for _, chunk := range chunks {
+			text := fmt.Sprintf("*SomaBot \\#%s*\n\n%s", session.Slug, helper.CustomXMLToMarkdownV2(chunk))
 
-				if err := helper.ValidateMarkdownV2(message.Text); err != nil {
-					return eris.Wrap(err, "Error in markdown validation")
-				}
+			if err := helper.ValidateMarkdownV2(text); err != nil {
+				s.logger.Error(
+					"Failed to validate assessment markdown",
+					"session_id", session.Slug,
+					"chat_id", chatID,
+					"error", err,
+				)
 
-				if err := s.bot.SendMessage(ctx, message); err != nil {
-					return err
-				}
+				return eris.Wrap(err, "Validate markdown")
 			}
 
-			return nil
+			if err := s.sendBotTurn(ctx, session, text); err != nil {
+				return err
+			}
 		}
 
-		message := vendor.OutgoingMessage{
-			ChatID:    data.Profile.TelegramChatID,
-			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, helper.CustomXMLToMarkdownV2(assessment.Content)),
-			ParseMode: vendor.TelegramMarkdownV2,
-		}
-
-		if err := helper.ValidateMarkdownV2(message.Text); err != nil {
-			return eris.Wrap(err, "Error in markdown validation")
-		}
-
-		if err := s.bot.SendMessage(ctx, message); err != nil {
-			return eris.Wrap(err, "Error sending the coach assessment")
-		}
-
-	//TODO: Controlar que pasa cuando no esta la session en StateAwaitingAction, no es correcto esta reply
+		session.State = StateCompleted
 	default:
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nOpción no reconocida\\. Responde *run* para evaluar o *cancel* para cancelar\\.", session.Slug)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nEstado de la sesión inconsistente\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
+
+		return nil
 	}
 
 	if err := s.sessionRepo.Save(ctx, session); err != nil {
