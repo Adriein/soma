@@ -8,7 +8,6 @@ const (
 	TelegramBotApiToken   = "TELEGRAM_BOT_API_TOKEN"
 	FatSecretClientId     = "FAT_SECRET_CLIENT_ID"
 	FatSecretApiKeyOauth1 = "FAT_SECRET_API_KEY_OAUTH_1"
-	FatSecretApiKeyOauth2 = "FAT_SECRET_API_KEY_OAUTH_2"
 )
 
 const (
