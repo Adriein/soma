@@ -155,11 +155,23 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 			}
 
 			if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
+				s.logger.Error(
+					"Failed sending domain error feedback",
+					"chat_id", chatID,
+					"error", err,
+				)
+
 				return eris.Wrap(sendErr, "Send no active session feedback")
 			}
 
 			return nil
 		}
+
+		s.logger.Error(
+			"Failed to fetch active coach session",
+			"chat_id", chatID,
+			"error", err,
+		)
 
 		return eris.Wrap(err, "Get active session")
 	}
@@ -171,7 +183,7 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		Text:      input,
 		Timestamp: helper.Timestamp(),
 	})
-	// TODO: controlar que pasa si no esta en StateAwaitingDays la session
+
 	switch session.State {
 	case StateAwaitingDays:
 		days, convErr := strconv.Atoi(strings.TrimSpace(input))
@@ -180,15 +192,24 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 			if err := s.sendBotTurn(ctx, session, reply); err != nil {
 				return err
 			}
-		} else {
-			session.EvalDays = days
-			session.State = StateAwaitingAction
 
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\nPerfecto, analizaré %d días\\. Responde *run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
-			if err := s.sendBotTurn(ctx, session, reply); err != nil {
-				return err
-			}
+			return nil
 		}
+
+		session.EvalDays = days
+		session.State = StateAwaitingAction
+
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nPerfecto, analizaré %d días\\. Responde *run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+	default:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nEstado de la sesión inconsistente\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+
+		return nil
 	}
 
 	if err := s.sessionRepo.Save(ctx, session); err != nil {
@@ -216,6 +237,12 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 			}
 
 			if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
+				s.logger.Error(
+					"Failed sending domain error feedback",
+					"chat_id", chatID,
+					"error", err,
+				)
+
 				return eris.Wrap(sendErr, "Send no active session feedback")
 			}
 
@@ -242,7 +269,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 			return err
 		}
 
-		//TODO: falta log de errores porque es el chunk viejo de codigo
+		// TODO: falta log de errores porque es el chunk viejo de codigo
 		meals, err := s.collectMeals(ctx, &data)
 		if err != nil {
 			return err
@@ -252,7 +279,6 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		if err != nil {
 			return err
 		}
-
 
 		if len(assessment.Content) >= vendor.TelegramMaxMessageCharLength {
 			messageChunks := helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
@@ -290,7 +316,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 			return eris.Wrap(err, "Error sending the coach assessment")
 		}
 
-	// TODO: Controlar que pasa cuando no esta la session en StateAwaitingAction, no es correcto esta reply
+	//TODO: Controlar que pasa cuando no esta la session en StateAwaitingAction, no es correcto esta reply
 	default:
 		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nOpción no reconocida\\. Responde *run* para evaluar o *cancel* para cancelar\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
