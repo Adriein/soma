@@ -383,6 +383,10 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 	return nil
 }
 
+func (s *Service) CancelSession(ctx context.Context, chatID int64) error {
+	return nil
+}
+
 func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string) error {
 	msg := vendor.OutgoingMessage{
 		ChatID:    session.ChatID,
