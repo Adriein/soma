@@ -98,7 +98,7 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 	startingQuestion := vendor.OutgoingMessage{
 		ChatID:    chatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada. ¿Cuantos días quieres analizar?", sessionID),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada\\. ¿Cuantos días quieres analizar?", sessionID),
 		ParseMode: vendor.TelegramMarkdownV2,
 	}
 
@@ -551,7 +551,9 @@ func formatCoachResponse(resp *vendor.CoachResponse) string {
 		fmt.Fprintf(&b, "*4\\. Plan de Acción*\n")
 		for _, item := range resp.ActionPlan {
 			fmt.Fprintf(&b, "• *%s:* %s\n", actionTypeLabel(item.Type), helper.EscapeText(item.Recommendation))
-			fmt.Fprintf(&b, "  _%s_\n", helper.EscapeText(item.Justification))
+			if justification := escapeInlineSingleLine(item.Justification); justification != "" {
+				fmt.Fprintf(&b, "  _%s_\n", justification)
+			}
 		}
 		b.WriteString("\n")
 	}
@@ -561,9 +563,9 @@ func formatCoachResponse(resp *vendor.CoachResponse) string {
 		fmt.Fprintf(&b, "• *Enfoque:* %s\n", helper.EscapeText(resp.Routine.Focus))
 		fmt.Fprintf(&b, "• *Calentamiento:* %s\n", helper.EscapeText(resp.Routine.Warmup))
 		for _, ex := range resp.Routine.Exercises {
-			fmt.Fprintf(&b, "• *%s* \\(%s\\)\n", helper.EscapeText(ex.Name), helper.EscapeText(ex.Prescription))
-			if ex.Notes != "" {
-				fmt.Fprintf(&b, "  _%s_\n", helper.EscapeText(ex.Notes))
+			fmt.Fprintf(&b, "• *%s* \\(%s\\)\n", escapeInlineSingleLine(ex.Name), escapeInlineSingleLine(ex.Prescription))
+			if notes := escapeInlineSingleLine(ex.Notes); notes != "" {
+				fmt.Fprintf(&b, "  _%s_\n", notes)
 			}
 		}
 		fmt.Fprintf(&b, "• *Finisher:* %s\n\n", helper.EscapeText(resp.Routine.Finisher))
@@ -572,6 +574,15 @@ func formatCoachResponse(resp *vendor.CoachResponse) string {
 	fmt.Fprintf(&b, "*💬 Comentario Final*\n%s", helper.EscapeText(resp.FinalComment))
 
 	return b.String()
+}
+
+func escapeInlineSingleLine(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	singleLine := strings.Join(strings.Fields(trimmed), " ")
+	return helper.EscapeText(singleLine)
 }
 
 func boolLabel(v bool) string {

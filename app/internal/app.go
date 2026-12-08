@@ -51,7 +51,6 @@ func NewApp() *App {
 		constants.TelegramBotApiToken,
 		constants.FatSecretClientId,
 		constants.FatSecretApiKeyOauth1,
-		constants.FatSecretApiKeyOauth2,
 	)
 
 	if envCheckerErr := checker.Check(); envCheckerErr != nil {
