@@ -77,7 +77,7 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 		errorFeedback := vendor.OutgoingMessage{
 			ChatID:    chatID,
-			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nError al iniciar la sesión", sessionID),
+			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n❌ Error al iniciar la sesión", sessionID),
 			ParseMode: vendor.TelegramMarkdownV2,
 		}
 
@@ -97,7 +97,7 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 	startingQuestion := vendor.OutgoingMessage{
 		ChatID:    chatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nSesión iniciada. ¿Cuantos días quieres analizar?", sessionID),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada. ¿Cuantos días quieres analizar?", sessionID),
 		ParseMode: vendor.TelegramMarkdownV2,
 	}
 
@@ -150,7 +150,7 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		if errors.Is(err, ErrSessionNotFound) {
 			noSessionMsg := vendor.OutgoingMessage{
 				ChatID:    chatID,
-				Text:      "*SomaBot*\n\nNo tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
+				Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
 				ParseMode: vendor.TelegramMarkdownV2,
 			}
 
@@ -188,7 +188,7 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 	case StateAwaitingDays:
 		days, convErr := strconv.Atoi(strings.TrimSpace(input))
 		if convErr != nil || days <= 0 {
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\nPor favor, indica un número válido de días \\(mayor que 0\\)\\.", session.Slug)
+			reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔢 Por favor, indica un número válido de días \\(mayor que 0\\)\\.", session.Slug)
 			if err := s.sendBotTurn(ctx, session, reply); err != nil {
 				return err
 			}
@@ -199,12 +199,12 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		session.EvalDays = days
 		session.State = StateAwaitingAction
 
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nPerfecto, analizaré %d días\\. Responde *run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde *run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
 	default:
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nEstado de la sesión inconsistente\\.", session.Slug)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⚠️ Estado de la sesión inconsistente\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
@@ -232,7 +232,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		if errors.Is(err, ErrSessionNotFound) {
 			noSessionMsg := vendor.OutgoingMessage{
 				ChatID:    chatID,
-				Text:      "*SomaBot*\n\nNo tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
+				Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
 				ParseMode: vendor.TelegramMarkdownV2,
 			}
 
@@ -279,7 +279,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 
 			errorFeedback := vendor.OutgoingMessage{
 				ChatID:    chatID,
-				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nError al iniciar el análisis", session.Slug),
+				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n❌ Error al iniciar el análisis", session.Slug),
 				ParseMode: vendor.TelegramMarkdownV2,
 			}
 
@@ -297,7 +297,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 			return eris.Wrap(err, "Fetch customer")
 		}
 
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nIniciando el análisis\\.\\.\\.", session.Slug)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔍 Iniciando el análisis\\.\\.\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
@@ -361,7 +361,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 
 		session.State = StateCompleted
 	default:
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nEstado de la sesión inconsistente\\.", session.Slug)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⚠️ Estado de la sesión inconsistente\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
@@ -475,7 +475,7 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 
 	feedback := vendor.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Preguntando a los expertos de silicio\\.\\.\\.", ctx.Value(CtxSessionID)),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", ctx.Value(CtxSessionID)),
 		ParseMode: vendor.TelegramMarkdownV2,
 	}
 
@@ -488,7 +488,7 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 		if errors.Is(err, vendor.ErrAISpikeDemand) {
 			feedback = vendor.OutgoingMessage{
 				ChatID:    data.Profile.TelegramChatID,
-				Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤡 IA saturada, porfavor intentelo luego\\.", ctx.Value(CtxSessionID)),
+				Text:      fmt.Sprintf("*SomaBot \\#%s*\n⏳ Modelo no disponible, porfavor intentelo luego\\.", ctx.Value(CtxSessionID)),
 				ParseMode: vendor.TelegramMarkdownV2,
 			}
 
