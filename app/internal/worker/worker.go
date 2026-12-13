@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	StartWorkerCommand      = "/start"
-	AuthWorkerCommand       = "/auth"
-	AssessmentWorkerCommand = "/assessment"
+	StartWorkerCommand         = "/start"
+	AuthWorkerCommand          = "/auth"
+	AssessmentWorkerCommand    = "/assessment"
+	RunAssessmentWorkerCommand = "/run"
 )
 
 type Worker struct {
@@ -96,6 +97,12 @@ func (w *Worker) handleUpdate(ctx context.Context, update vendor.TelegramUpdate)
 		if err != nil {
 			w.logger.Error(eris.ToString(err, true))
 		}
+	case RunAssessmentWorkerCommand:
+		err := w.handleRun(ctx, update, args)
+		if err != nil {
+			w.logger.Error(eris.ToString(err, true))
+		}
+
 	default:
 		err := w.handleReply(ctx, update)
 		if err != nil {
@@ -124,4 +131,12 @@ func (w *Worker) handleAssessment(ctx context.Context, update vendor.TelegramUpd
 
 func (w *Worker) handleReply(ctx context.Context, update vendor.TelegramUpdate) error {
 	return w.coachServ.HandleReply(ctx, update.Message.Chat.ID, update.Message.Text)
+}
+
+func (w *Worker) handleRun(ctx context.Context, update vendor.TelegramUpdate, args []string) error {
+	if len(args) == 1 {
+		return w.coachServ.RunSession(ctx, update.Message.Chat.ID)
+	}
+
+	return nil
 }

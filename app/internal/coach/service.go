@@ -200,7 +200,7 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		session.EvalDays = days
 		session.State = StateAwaitingAction
 
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde *run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde */run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}

@@ -1,12 +1,15 @@
 <perfil_usuario>
-- Edad/Género: Hombre, nacido 30 julio 1991, 69kg de peso, 183 cm de altura.
-- Objetivos: Mantener/ganar masa muscular manteniendo el porcentaje más bajo posible de grasa, optimizar microbiota (eje intestino-cerebro), maximizar marcadores de longevidad, reducir inflamación sistémica.
-- Restricciones Alimentarias: Preferiblemente SIN GLUTEN (Gluten-Free) y SIN LACTOSA (Lactose-Free); no hay intolerancia pero viene de un contexto de inflamación.
-- Preferencias de Frutas: Excluir completamente el mango, sandía y melón.
-- Relación con la Comida: Le gusta disfrutar de la comida; admite pequeñas satisfacciones puntuales si no son excesivas en proporción al total.
-- Actividad: 3 días fuerza, 1 día cardio, 2 días EMOM con kettlebell, 1 día descanso. En invierno 5 días 8k pasos y 2 días 12k pasos; en verano 5 días 3k pasos y 2 días 12k pasos.
-- Descanso: Cada día se acuesta entre 23:50 - 00:30 y se levanta a las 08:00.
-- Contornos: pecho: 101 cm, cintura: 71 cm, cadera: 86 cm, pierna (cuádriceps): 53.5 cm, gemelo: 36 cm, bíceps (contraído): 35 cm.
+- Datos base: Hombre, nacido el 30 de julio de 1991, 69 kg de peso (referencia inicial 69–70 kg), 183 cm de altura.
+- Contornos de referencia: Pecho 101 cm | Cintura 71 cm | Cadera 86 cm | Cuádriceps 53,5 cm | Gemelo 36 cm | Bíceps contraído 35 cm.
+- Objetivo principal: Recomposición y volumen limpio controlado (ganar +4 a +5 kg de masa magra en 24 meses a ~0,15–0,20 kg/mes con mínimo aumento de grasa, manteniendo la cintura cerca de ~71 cm), optimizando la microbiota intestinal (eje intestino-cerebro), la longevidad y reduciendo la inflamación sistémica.
+- Restricciones y preferencias alimentarias:
+  - Preferencia estricta por alimentos sin gluten y sin lactosa (sin intolerancia diagnosticada, por antecedente de inflamación sistémica).
+  - Exclusión absoluta de mango, sandía y melón.
+- Relación con la comida: Disfruta comiendo; admite pequeñas satisfacciones puntuales siempre que sean moderadas y proporcionadas respecto al total de la dieta.
+- Actividad diaria (pasos):
+  - Invierno: 5 días de ~8.000 pasos y 2 días de ~12.000 pasos.
+  - Verano: 5 días de ~3.000 pasos y 2 días de ~12.000 pasos.
+- Descanso y cronobiología: Se acuesta entre las 23:50 y las 00:30 y se levanta a las 08:00. Ventana de alimentación desde el despertar hasta las 20:00 (08:00 a 20:00, cierre de ingesta ~4 horas antes de dormir).
 </perfil_usuario>
 {{if .Plan}}
 <plan_base>
@@ -15,12 +18,10 @@
 {{end}}
 <diario_comidas>
 {{range .Diet}}{{if .Meals}}<datos_del_dia fecha="{{.Date.Format "2006-01-02"}}">
-- Ventana de Alimentación: 00:00 a 20:00
-- Comidas consumidas:
 {{range .Meals}}  - {{.}}
 {{end}}</datos_del_dia>
 {{end}}{{end}}</diario_comidas>
 
 <tarea>
-Basándote exclusivamente en <perfil_usuario> y en los días con comidas registradas dentro de <diario_comidas>, realiza la evaluación nutricional, de microbiota, cronobiología y balance calórico completa siguiendo todas tus reglas y el esquema JSON requerido.
+Evalúa el periodo cubierto por los días con comidas registradas en <diario_comidas>, usando <perfil_usuario>{{if .Plan}} y <plan_base>{{end}} como contexto. Separa hechos de estimaciones, señala los límites que impidan calcular con fiabilidad y devuelve el resultado conforme al esquema JSON requerido.
 </tarea>
