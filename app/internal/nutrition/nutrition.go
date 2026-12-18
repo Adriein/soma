@@ -1,4 +1,5 @@
-package meal
+// Package nutrition
+package nutrition
 
 type Meal struct {
 	ID                 string

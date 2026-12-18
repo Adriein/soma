@@ -1,6 +1,7 @@
-package vendor
+package integrations
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/pkg/constants"
 	"github.com/rotisserie/eris"
 )
@@ -32,11 +34,10 @@ const (
 	FSGetTokenResOAuthTokenSecretKey = "oauth_token_secret"
 )
 
-type NutritionDiary interface {
+type NutritionAuth interface {
 	GetToken() (*OAuth, error)
 	AuthorizeToken(oauth *OAuth) (*string, error)
 	VerifyToken(oauth *OAuth) (*OAuth, error)
-	GetDiaryEntries(oauth *OAuth, from time.Time) (*FsDiaryEntry, error)
 }
 
 type OAuth struct {
@@ -201,6 +202,55 @@ func (fs *FatSecret) VerifyToken(oauth *OAuth) (*OAuth, error) {
 		OAuthTokenSecret: oauthTokenSecret,
 		OauthVerifyCode:  oauth.OauthVerifyCode,
 	}, nil
+}
+
+func (fs *FatSecret) GetMeals(ctx context.Context, creds nutrition.Credentials, from time.Time) ([]*nutrition.Meal, error) {
+	oauth := &OAuth{
+		OAuthToken:       creds.Token,
+		OAuthTokenSecret: creds.Secret,
+		OauthVerifyCode:  creds.Verifier,
+	}
+
+	result, err := fs.GetDiaryEntries(oauth, from)
+	if err != nil {
+		return nil, err
+	}
+
+	meals := make([]*nutrition.Meal, len(result.Entries.Meals))
+	for idx, fsMeal := range result.Entries.Meals {
+		meals[idx] = toNutritionMeal(&fsMeal)
+	}
+
+	return meals, nil
+}
+
+func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {
+	return &nutrition.Meal{
+		ID:                 fsMeal.ID,
+		Calcium:            fsMeal.Calcium,
+		Calories:           fsMeal.Calories,
+		Carbohydrate:       fsMeal.Carbohydrate,
+		Cholesterol:        fsMeal.Cholesterol,
+		DateInt:            fsMeal.DateInt,
+		Fat:                fsMeal.Fat,
+		Fiber:              fsMeal.Fiber,
+		Description:        fsMeal.Description,
+		Name:               fsMeal.Name,
+		FoodID:             fsMeal.FoodID,
+		Iron:               fsMeal.Iron,
+		Meal:               fsMeal.Meal,
+		MonounsaturatedFat: fsMeal.MonounsaturatedFat,
+		NumberOfUnits:      fsMeal.NumberOfUnits,
+		PolyunsaturatedFat: fsMeal.PolyunsaturatedFat,
+		Potassium:          fsMeal.Potassium,
+		Protein:            fsMeal.Protein,
+		SaturatedFat:       fsMeal.SaturatedFat,
+		ServingID:          fsMeal.ServingID,
+		Sodium:             fsMeal.Sodium,
+		Sugar:              fsMeal.Sugar,
+		VitaminA:           fsMeal.VitaminA,
+		VitaminC:           fsMeal.VitaminC,
+	}
 }
 
 func (fs *FatSecret) GetDiaryEntries(oauth *OAuth, from time.Time) (*FsDiaryEntry, error) {

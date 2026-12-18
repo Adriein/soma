@@ -1,3 +1,4 @@
+// Package customer
 package customer
 
 type Customer struct {

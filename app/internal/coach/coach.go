@@ -5,7 +5,8 @@ import (
 	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
-	"github.com/adriein/soma/app/internal/meal"
+	"github.com/adriein/soma/app/internal/nutrition"
+	"github.com/adriein/soma/app/internal/workout"
 )
 
 type State string
@@ -50,13 +51,14 @@ type Assessment struct {
 
 type DiaryEntry struct {
 	Date  time.Time
-	Meals []*meal.Meal
+	Meals []*nutrition.Meal
 }
 
 type AssessmentData struct {
-	Days    int
-	Profile *customer.Customer
-	Diet    []*DiaryEntry
-	Plan    string
-	Sources string
+	Days     int
+	Profile  *customer.Customer
+	Diet     []*DiaryEntry
+	Workouts []*workout.Workout
+	Plan     string
+	Sources  string
 }

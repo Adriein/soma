@@ -17,6 +17,7 @@ func main() {
 	if len(os.Args) < 2 {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
+		defer app.Modules.Workout.Close()
 
 		app.Modules.Worker.Start(ctx)
 		app.Logger.Info("Soma worker started")

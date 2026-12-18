@@ -1,4 +1,4 @@
-package vendor
+package integrations
 
 import (
 	"bytes"

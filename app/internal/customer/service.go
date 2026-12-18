@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adriein/soma/app/pkg/vendor"
+	"github.com/adriein/soma/app/pkg/integrations"
 	"github.com/rotisserie/eris"
 )
 
@@ -18,16 +18,16 @@ type CustomerService interface {
 }
 
 type Service struct {
-	nutritionDiaryAPI vendor.NutritionDiary
-	bot               vendor.Bot
-	repo              CustomerRepository
+	nutritionAuth integrations.NutritionAuth
+	bot           integrations.Bot
+	repo          CustomerRepository
 }
 
-func NewService(nutritionDiaryAPI vendor.NutritionDiary, bot vendor.Bot, repo CustomerRepository) *Service {
+func NewService(nutritionAuth integrations.NutritionAuth, bot integrations.Bot, repo CustomerRepository) *Service {
 	return &Service{
-		nutritionDiaryAPI: nutritionDiaryAPI,
-		bot:               bot,
-		repo:              repo,
+		nutritionAuth: nutritionAuth,
+		bot:           bot,
+		repo:          repo,
 	}
 }
 
@@ -53,10 +53,10 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 		markdown.WriteString(greetings)
 		markdown.WriteString(info)
 
-		payload := vendor.OutgoingMessage{
+		payload := integrations.OutgoingMessage{
 			ChatID:    chatID,
 			Text:      markdown.String(),
-			ParseMode: vendor.TelegramMarkdownV2,
+			ParseMode: integrations.TelegramMarkdownV2,
 		}
 
 		if err := s.bot.SendMessage(ctx, payload); err != nil {
@@ -70,7 +70,7 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 		return eris.Wrap(err, "Error getting customer by chat id")
 	}
 
-	oauth, err := s.nutritionDiaryAPI.GetToken()
+	oauth, err := s.nutritionAuth.GetToken()
 
 	if err != nil {
 		return eris.Wrap(err, "Error getting the unauthorized token")
@@ -83,7 +83,7 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 		TokenSecret:    oauth.OAuthTokenSecret,
 	}
 
-	authURL, err := s.nutritionDiaryAPI.AuthorizeToken(oauth)
+	authURL, err := s.nutritionAuth.AuthorizeToken(oauth)
 
 	if err != nil {
 		return eris.Wrap(err, "Error authorizing the token")
@@ -103,12 +103,12 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 	markdown.WriteString(nextSteps)
 	markdown.WriteString(footer)
 
-	payload := vendor.OutgoingMessage{
+	payload := integrations.OutgoingMessage{
 		ChatID:    chatID,
 		Text:      markdown.String(),
-		ParseMode: vendor.TelegramMarkdownV2,
-		ReplyMarkup: &vendor.InlineKeyboardMarkup{
-			InlineKeyboard: [][]vendor.InlineKeyboardButton{
+		ParseMode: integrations.TelegramMarkdownV2,
+		ReplyMarkup: &integrations.InlineKeyboardMarkup{
+			InlineKeyboard: [][]integrations.InlineKeyboardButton{
 				{
 					{Text: "Authorize", Url: *authURL},
 				},
@@ -140,13 +140,13 @@ func (s *Service) ExchangeToken(ctx context.Context, chatID int64, tokenVerifier
 		return eris.Wrap(err, "Error converting verifier into an int")
 	}
 
-	payload := &vendor.OAuth{
+	payload := &integrations.OAuth{
 		OAuthToken:       customer.Token,
 		OAuthTokenSecret: customer.TokenSecret,
 		OauthVerifyCode:  verifier,
 	}
 
-	oauth, err := s.nutritionDiaryAPI.VerifyToken(payload)
+	oauth, err := s.nutritionAuth.VerifyToken(payload)
 
 	if err != nil {
 		return eris.Wrap(err, "Error exchanging the token")

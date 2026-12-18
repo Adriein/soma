@@ -1,3 +1,4 @@
+// Package internal
 package internal
 
 import (
@@ -10,17 +11,20 @@ import (
 	"github.com/adriein/soma/app/database"
 	"github.com/adriein/soma/app/internal/coach"
 	"github.com/adriein/soma/app/internal/customer"
-	"github.com/adriein/soma/app/internal/meal"
+	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/internal/worker"
+	"github.com/adriein/soma/app/internal/workout"
 	"github.com/adriein/soma/app/pkg/constants"
 	"github.com/adriein/soma/app/pkg/helper"
-	"github.com/adriein/soma/app/pkg/vendor"
+	"github.com/adriein/soma/app/pkg/helper/clock"
+	"github.com/adriein/soma/app/pkg/integrations"
 	"github.com/joho/godotenv"
 )
 
 type Modules struct {
 	Customer customer.CustomerService
 	Worker   *worker.Worker
+	Workout  workout.WorkoutTool
 }
 
 type App struct {
@@ -30,7 +34,7 @@ type App struct {
 }
 
 func NewApp() *App {
-	if err := helper.SetTimeZone("Europe/Madrid"); err != nil {
+	if err := clock.SetTimeZone("Europe/Madrid"); err != nil {
 		log.Fatal(err.Error())
 	}
 
@@ -97,23 +101,27 @@ func initLogger(env string) *slog.Logger {
 }
 
 func initModules(db *sql.DB, logger *slog.Logger) *Modules {
-	telegram := vendor.NewTelegramBot()
-	fsApi := vendor.NewFatSecret()
-	aiAPI := vendor.NewGemini()
+	telegram := integrations.NewTelegramBot()
+	fsApi := integrations.NewFatSecret()
+	aiAPI := integrations.NewGemini()
 
 	customerRepo := customer.NewSQLiteCustomerRepository(db)
 	customerServ := customer.NewService(fsApi, telegram, customerRepo)
 
-	mealServ := meal.NewService(fsApi)
+	nutritionTool := nutrition.NewTool(fsApi)
 
 	sessionRepo := coach.NewSQLiteSessionRepository(db)
 
-	coachServ := coach.NewService(customerServ, mealServ, aiAPI, sessionRepo, telegram, logger)
+	coachServ := coach.NewService(customerServ, nutritionTool, aiAPI, sessionRepo, telegram, logger)
 
 	worker := worker.New(customerServ, coachServ, logger, telegram)
+
+	hevyAdapter := integrations.NewHevyAdapter(integrations.DefaultHevyConfig())
+	workoutTool := workout.NewSessionManager(hevyAdapter)
 
 	return &Modules{
 		Customer: customerServ,
 		Worker:   worker,
+		Workout:  workoutTool,
 	}
 }
