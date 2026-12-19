@@ -1,0 +1,25 @@
+{{define "user"}}{{template "profile" .}}
+
+<informe_nutricion>
+Resumen: {{.Nutrition.Summary}}
+{{if .Nutrition.Observations}}Observaciones:
+{{range .Nutrition.Observations}}- {{.}}
+{{end}}{{end}}{{if .Nutrition.Alerts}}Alertas:
+{{range .Nutrition.Alerts}}- {{.}}
+{{end}}{{end}}{{if .Nutrition.Actions}}Acciones propuestas:
+{{range .Nutrition.Actions}}- {{.}}
+{{end}}{{end}}</informe_nutricion>
+
+<informe_entrenamiento>
+Resumen: {{.Training.Summary}}
+{{if .Training.Observations}}Observaciones:
+{{range .Training.Observations}}- {{.}}
+{{end}}{{end}}{{if .Training.Alerts}}Alertas:
+{{range .Training.Alerts}}- {{.}}
+{{end}}{{end}}{{if .Training.Actions}}Acciones propuestas:
+{{range .Training.Actions}}- {{.}}
+{{end}}{{end}}</informe_entrenamiento>
+
+<tarea>
+Integra <informe_nutricion> y <informe_entrenamiento> usando <perfil_usuario> como referencia. Ofrece una visión holística enfocada en el objetivo global y devuelve el resultado conforme al esquema JSON requerido.
+</tarea>{{end}}

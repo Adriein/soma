@@ -59,58 +59,17 @@ type GeminiRawResponse struct {
 	Candidates []Candidate `json:"candidates"`
 }
 
-type CalorieAssessment struct {
-	EstimatedDailyTargetKcal int      `json:"estimatedDailyTargetKcal"`
-	EstimatedIntakeKcal      int      `json:"estimatedIntakeKcal"`
-	SufficientForGoals       bool     `json:"sufficientForGoals"`
-	AdjustmentExplanation    string   `json:"adjustmentExplanation"`
-	FoodsToAddOrRemove       []string `json:"foodsToAddOrRemove"`
-}
-
-type MacroAndMuscleReview struct {
-	ProteinAndCaloriesSummary string `json:"proteinAndCaloriesSummary"`
-	ProteinSynthesisReached   bool   `json:"proteinSynthesisReached"`
-	Justification             string `json:"justification"`
-}
-
-type MicrobiotaAndLongevityReview struct {
-	DistinctPlantsCount      int      `json:"distinctPlantsCount"`
-	FibersAndPolyphenols     []string `json:"fibersAndPolyphenols"`
-	CircadianAndInflammation string   `json:"circadianAndInflammation"`
-}
-
-type ActionItem struct {
-	Type           string `json:"type"` // e.g. "remove", "substitute", "add_on"
-	Recommendation string `json:"recommendation"`
-	Justification  string `json:"justification"`
-}
-
-type ExerciseItem struct {
-	Name         string `json:"name"`
-	Prescription string `json:"prescription"` // sets/reps or work/rest
-	Notes        string `json:"notes"`
-}
-
-type TrainingRoutine struct {
-	Focus     string         `json:"focus"`
-	Warmup    string         `json:"warmup"`
-	Exercises []ExerciseItem `json:"exercises"`
-	Finisher  string         `json:"finisher"`
-}
-
-type CoachResponse struct {
-	MacrosAndMuscle        MacroAndMuscleReview         `json:"macrosAndMuscle"`
-	MicrobiotaAndLongevity MicrobiotaAndLongevityReview `json:"microbiotaAndLongevity"`
-	CalorieAssessment      CalorieAssessment            `json:"calorieAssessment"`
-	ActionPlan             []ActionItem                 `json:"actionPlan"`
-	Routine                *TrainingRoutine             `json:"routine,omitempty"`
-	FinalComment           string                       `json:"finalComment"`
+type AgentReport struct {
+	Summary      string   `json:"summary"`
+	Observations []string `json:"observations"`
+	Alerts       []string `json:"alerts"`
+	Actions      []string `json:"actions"`
 }
 
 // --- Client ---
 
 type AI interface {
-	Coach(ctx context.Context, systemPrompt, userPrompt string) (*CoachResponse, error)
+	Coach(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error)
 }
 
 type Gemini struct {
@@ -125,96 +84,40 @@ func NewGemini() *Gemini {
 	}
 }
 
-func coachResponseSchema() *Schema {
+func agentReportSchema() *Schema {
 	return &Schema{
 		Type: "OBJECT",
 		Properties: map[string]Schema{
-			"macrosAndMuscle": {
-				Type:        "OBJECT",
-				Description: "Evaluation of protein intake, calories, and muscle protein synthesis.",
-				Properties: map[string]Schema{
-					"proteinAndCaloriesSummary": {Type: "STRING", Description: "Brief summary of total protein and calorie intake relative to muscle hypertrophy goals."},
-					"proteinSynthesisReached":   {Type: "BOOLEAN", Description: "True if daily protein intake reaches the threshold for muscle protein synthesis (~1.6-2.2g/kg)."},
-					"justification":             {Type: "STRING", Description: "Scientific explanation supporting the assessment."},
-				},
-				Required: []string{"proteinAndCaloriesSummary", "proteinSynthesisReached", "justification"},
+			"summary": {
+				Type:        "STRING",
+				Description: "Concise 2-3 sentence overall summary of the analyzed period.",
 			},
-			"microbiotaAndLongevity": {
-				Type:        "OBJECT",
-				Description: "Evaluation of gut microbiota diversity, prebiotics, polyphenols, and circadian nutrition.",
-				Properties: map[string]Schema{
-					"distinctPlantsCount":      {Type: "INTEGER", Description: "Count of distinct plant foods consumed across the analyzed days."},
-					"fibersAndPolyphenols":     {Type: "ARRAY", Description: "Key prebiotic fibers, fermented foods, and polyphenols identified.", Items: &Schema{Type: "STRING"}},
-					"circadianAndInflammation": {Type: "STRING", Description: "Assessment of fat ratios, glycemic load, systemic inflammation, and eating window relative to sleep."},
-				},
-				Required: []string{"distinctPlantsCount", "fibersAndPolyphenols", "circadianAndInflammation"},
-			},
-			"calorieAssessment": {
-				Type:        "OBJECT",
-				Description: "Caloric sufficiency evaluation and concrete food adjustments.",
-				Properties: map[string]Schema{
-					"estimatedDailyTargetKcal": {Type: "INTEGER", Description: "Estimated daily caloric target in kcal for the user's goals and activity."},
-					"estimatedIntakeKcal":      {Type: "INTEGER", Description: "Estimated average daily caloric intake in kcal from the logged meals."},
-					"sufficientForGoals":       {Type: "BOOLEAN", Description: "True if current caloric intake is sufficient to achieve the user's goals."},
-					"adjustmentExplanation":    {Type: "STRING", Description: "Clear explanation of whether calories should increase, decrease, or stay the same, including the exact kcal delta."},
-					"foodsToAddOrRemove":       {Type: "ARRAY", Description: "Specific foods and gram quantities to add or remove to achieve the caloric target.", Items: &Schema{Type: "STRING"}},
-				},
-				Required: []string{
-					"estimatedDailyTargetKcal",
-					"estimatedIntakeKcal",
-					"sufficientForGoals",
-					"adjustmentExplanation",
-					"foodsToAddOrRemove",
-				},
-			},
-			"actionPlan": {
+			"observations": {
 				Type:        "ARRAY",
-				Description: "Concrete, prioritized nutritional substitutions, reductions, or additions.",
-				Items: &Schema{
-					Type: "OBJECT",
-					Properties: map[string]Schema{
-						"type":           {Type: "STRING", Enum: []string{"remove", "substitute", "add_on"}, Description: "Action category: remove, substitute, or add_on."},
-						"recommendation": {Type: "STRING", Description: "Hyper-specific, actionable food recommendation respecting all dietary restrictions."},
-						"justification":  {Type: "STRING", Description: "Clear scientific justification in plain language."},
-					},
-					Required: []string{"type", "recommendation", "justification"},
-				},
+				Description: "Up to 4 concrete, data-backed observations.",
+				Items:       &Schema{Type: "STRING"},
 			},
-			"routine": {
-				Type:        "OBJECT",
-				Description: "Optional workout routine; omit unless training adjustments are requested or clearly beneficial for a detected intake/training mismatch.",
-				Properties: map[string]Schema{
-					"focus":  {Type: "STRING"},
-					"warmup": {Type: "STRING"},
-					"exercises": {
-						Type: "ARRAY",
-						Items: &Schema{
-							Type: "OBJECT",
-							Properties: map[string]Schema{
-								"name":         {Type: "STRING"},
-								"prescription": {Type: "STRING"},
-								"notes":        {Type: "STRING"},
-							},
-							Required: []string{"name", "prescription", "notes"},
-						},
-					},
-					"finisher": {Type: "STRING"},
-				},
-				Required: []string{"focus", "warmup", "exercises", "finisher"},
+			"alerts": {
+				Type:        "ARRAY",
+				Description: "Key gaps, missing data, safety concerns, or restriction violations (empty if none).",
+				Items:       &Schema{Type: "STRING"},
 			},
-			"finalComment": {Type: "STRING", Description: "Pragmatic overall assessment explicitly stating whether caloric intake is sufficient for the user's goals."},
+			"actions": {
+				Type:        "ARRAY",
+				Description: "Up to 3 prioritized, concrete next-step recommendations.",
+				Items:       &Schema{Type: "STRING"},
+			},
 		},
 		Required: []string{
-			"macrosAndMuscle",
-			"microbiotaAndLongevity",
-			"calorieAssessment",
-			"actionPlan",
-			"finalComment",
+			"summary",
+			"observations",
+			"alerts",
+			"actions",
 		},
 	}
 }
 
-func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*CoachResponse, error) {
+func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error) {
 	apiKey := os.Getenv(constants.GeminiApiKey)
 	if apiKey == "" {
 		return nil, eris.New("Gemini API key is missing")
@@ -233,7 +136,7 @@ func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*C
 		GenerationConfig: &GenerationConfig{
 			Temperature:      0.3,
 			ResponseMimeType: "application/json",
-			ResponseSchema:   coachResponseSchema(),
+			ResponseSchema:   agentReportSchema(),
 		},
 	}
 
@@ -277,10 +180,10 @@ func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*C
 		return nil, eris.New("Gemini coach, empty candidates in response")
 	}
 
-	var coachResp CoachResponse
-	if err := json.Unmarshal([]byte(rawResp.Candidates[0].Content.Parts[0].Text), &coachResp); err != nil {
+	var report AgentReport
+	if err := json.Unmarshal([]byte(rawResp.Candidates[0].Content.Parts[0].Text), &report); err != nil {
 		return nil, eris.Wrap(err, "Gemini coach, error unmarshaling structured JSON output")
 	}
 
-	return &coachResp, nil
+	return &report, nil
 }

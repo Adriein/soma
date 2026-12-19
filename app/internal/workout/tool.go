@@ -15,9 +15,9 @@ type loadCall struct {
 	err      error
 }
 
-// SessionManager owns the per-Soma-session in-memory Hevy workout cache and
+// Tool owns the per-Soma-session in-memory Hevy workout cache and
 // coordinates concurrent requests so at most one browser export runs at a time.
-type SessionManager struct {
+type Tool struct {
 	mu       sync.Mutex
 	state    CacheState
 	workouts []*Workout
@@ -26,20 +26,20 @@ type SessionManager struct {
 	exporter Exporter
 }
 
-func NewSessionManager(exporter Exporter) *SessionManager {
-	return &SessionManager{
+func NewTool(exporter Exporter) *Tool {
+	return &Tool{
 		state:    StateNotLoaded,
 		exporter: exporter,
 	}
 }
 
-func (m *SessionManager) State() CacheState {
+func (m *Tool) State() CacheState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
 }
 
-func (m *SessionManager) getAll(ctx context.Context) ([]*Workout, error) {
+func (m *Tool) getAll(ctx context.Context) ([]*Workout, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, eris.Wrap(err, "context canceled before fetching workouts")
 	}
@@ -99,7 +99,7 @@ func (m *SessionManager) getAll(ctx context.Context) ([]*Workout, error) {
 
 // Get returns workouts from the last `days` days, filtering the in-memory cache
 // without triggering another browser launch or CSV download.
-func (m *SessionManager) Get(ctx context.Context, days int) ([]*Workout, error) {
+func (m *Tool) Get(ctx context.Context, days int) ([]*Workout, error) {
 	all, err := m.getAll(ctx)
 	if err != nil {
 		return nil, eris.Wrap(err, "loading workouts")
@@ -121,7 +121,7 @@ func (m *SessionManager) Get(ctx context.Context, days int) ([]*Workout, error) 
 }
 
 // Close releases all in-memory workout data when Soma exits.
-func (m *SessionManager) Close() {
+func (m *Tool) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -132,7 +132,7 @@ func (m *SessionManager) Close() {
 	}
 }
 
-func (m *SessionManager) fetchAndParse(ctx context.Context) ([]*Workout, error) {
+func (m *Tool) fetchAndParse(ctx context.Context) ([]*Workout, error) {
 	rawCSV, err := m.exporter.ExportCSV(ctx)
 	if err != nil {
 		return nil, eris.Wrap(err, "exporting Hevy workout CSV")

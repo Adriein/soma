@@ -1,0 +1,11 @@
+{{define "user"}}{{template "profile" .}}
+
+<diario_comidas>
+{{range .Diet}}{{if .Meals}}<datos_del_dia fecha="{{.Date.Format "2006-01-02"}}">
+{{range .Meals}}  - {{.}}
+{{end}}</datos_del_dia>
+{{end}}{{end}}</diario_comidas>
+
+<tarea>
+Evalúa el periodo cubierto por los días con comidas registradas en <diario_comidas>, usando <perfil_usuario> como contexto. Separa hechos de estimaciones y devuelve el resultado conforme al esquema JSON requerido.
+</tarea>{{end}}

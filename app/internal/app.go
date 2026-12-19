@@ -110,14 +110,22 @@ func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 
 	nutritionTool := nutrition.NewTool(fsApi)
 
+	hevyAdapter := integrations.NewHevyAdapter(integrations.DefaultHevyConfig())
+	workoutTool := workout.NewTool(hevyAdapter)
+
 	sessionRepo := coach.NewSQLiteSessionRepository(db)
 
-	coachServ := coach.NewService(customerServ, nutritionTool, aiAPI, sessionRepo, telegram, logger)
+	coachServ := coach.NewService(
+		customerServ,
+		nutritionTool,
+		workoutTool,
+		aiAPI,
+		sessionRepo,
+		telegram,
+		logger,
+	)
 
 	worker := worker.New(customerServ, coachServ, logger, telegram)
-
-	hevyAdapter := integrations.NewHevyAdapter(integrations.DefaultHevyConfig())
-	workoutTool := workout.NewSessionManager(hevyAdapter)
 
 	return &Modules{
 		Customer: customerServ,

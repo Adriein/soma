@@ -1,18 +1,48 @@
+// Package prompts
 package prompts
 
-import _ "embed"
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"text/template"
+)
 
-//go:embed nutrition_coach_system.tmpl
-var NutritionCoachSystemPromptTmpl string
+type Agent string
 
-//go:embed nutrition_coach_user.tmpl
-var NutritionCoachUserPromptTmpl string
+const (
+	AgentNutrition   Agent = "nutrition"
+	AgentTraining    Agent = "training"
+	AgentCoordinator Agent = "coordinator"
+)
 
-//go:embed training_coach_system.tmpl
-var TrainingCoachSystemPromptTmpl string
+//go:embed shared/*.tmpl agents/*/*.tmpl
+var templatesFS embed.FS
 
-//go:embed training_coach_user.tmpl
-var TrainingCoachUserPromptTmpl string
-
-//go:embed initial_plan.md
+//go:embed plans/initial_plan.md
 var InitialPlan string
+
+// Render parses the shared partials and the given agent's system/user templates
+// and executes both against data.
+func Render(agent Agent, data any) (systemPrompt, userPrompt string, err error) {
+	tmpl, err := template.ParseFS(
+		templatesFS,
+		"shared/*.tmpl",
+		fmt.Sprintf("agents/%s/*.tmpl", agent),
+	)
+	if err != nil {
+		return "", "", err
+	}
+
+	var sysBuf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&sysBuf, "system", data); err != nil {
+		return "", "", err
+	}
+
+	var userBuf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&userBuf, "user", data); err != nil {
+		return "", "", err
+	}
+
+	return sysBuf.String(), userBuf.String(), nil
+}

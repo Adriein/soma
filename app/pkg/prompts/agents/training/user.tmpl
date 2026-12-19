@@ -1,0 +1,16 @@
+{{define "user"}}{{template "profile" .}}
+{{if .Plan}}
+<plan_base>
+{{.Plan}}
+</plan_base>
+{{end}}
+<entrenamientos>
+{{range .Workouts}}<sesion titulo="{{.Title}}" inicio="{{.StartTime.Format "2006-01-02 15:04"}}"{{if not .EndTime.IsZero}} fin="{{.EndTime.Format "2006-01-02 15:04"}}"{{end}}>
+{{if .Description}}  descripcion: {{.Description}}
+{{end}}{{range .Sets}}  - ejercicio="{{.ExerciseTitle}}" serie={{.SetIndex}}{{if .SetType}} tipo="{{.SetType}}"{{end}}{{if .WeightKg}} peso_kg={{.WeightKg}}{{end}}{{if .Reps}} reps={{.Reps}}{{end}}{{if .DistanceKm}} distancia_km={{.DistanceKm}}{{end}}{{if .DurationSeconds}} duracion_s={{.DurationSeconds}}{{end}}{{if .RPE}} rpe={{.RPE}}{{end}}{{if .SupersetID}} superset="{{.SupersetID}}"{{end}}{{if .ExerciseNotes}} notas="{{.ExerciseNotes}}"{{end}}
+{{end}}</sesion>
+{{end}}</entrenamientos>
+
+<tarea>
+Analiza los entrenamientos registrados en <entrenamientos> usando <perfil_usuario>{{if .Plan}} y <plan_base>{{end}} como contexto. Presta especial atención a las notas de cada ejercicio, la distribución de patrones, la progresión y cualquier señal de molestia o fatiga. Devuelve el resultado conforme al esquema JSON requerido.
+</tarea>{{end}}

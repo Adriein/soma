@@ -1,14 +1,13 @@
 package coach
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
-	"text/template"
+	"sync"
 
 	"github.com/adriein/soma/app/internal/customer"
 	"github.com/adriein/soma/app/internal/nutrition"
@@ -23,8 +22,6 @@ import (
 type ctxKey string
 
 const (
-	CoachSystemTmpl                     = "coach_system"
-	CoachUserTmpl                       = "coach_user"
 	AssessmentChunkMaxCharLength        = 2000
 	MaxEvalDays                         = 90
 	CtxSessionID                 ctxKey = "SessionID"
@@ -590,17 +587,13 @@ func (s *Service) collectWorkouts(ctx context.Context, sessionID string, data *A
 	return workouts, nil
 }
 
+type coordinatorInput struct {
+	Profile   *customer.Customer
+	Nutrition *integrations.AgentReport
+	Training  *integrations.AgentReport
+}
+
 func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *AssessmentData) (*Assessment, error) {
-	systemPrompt, err := renderPromptTemplate(CoachSystemTmpl, prompts.NutritionCoachSystemPromptTmpl, data)
-	if err != nil {
-		return nil, eris.Wrap(err, "Error rendering system prompt template")
-	}
-
-	userPrompt, err := renderPromptTemplate(CoachUserTmpl, prompts.NutritionCoachUserPromptTmpl, data)
-	if err != nil {
-		return nil, eris.Wrap(err, "Error rendering user prompt template")
-	}
-
 	feedback := integrations.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", sessionID),
@@ -611,110 +604,78 @@ func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *Asse
 		return nil, eris.Wrap(err, "Error sending feedback message")
 	}
 
-	aiRes, err := s.aiServ.Coach(ctx, systemPrompt, userPrompt)
-	if err != nil {
-		return nil, eris.Wrap(err, "Assessment error calling AI")
+	var (
+		wg              sync.WaitGroup
+		nutritionReport *integrations.AgentReport
+		trainingReport  *integrations.AgentReport
+		nutritionErr    error
+		trainingErr     error
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		nutritionReport, nutritionErr = s.runAgent(ctx, prompts.AgentNutrition, data)
+	}()
+	go func() {
+		defer wg.Done()
+		trainingReport, trainingErr = s.runAgent(ctx, prompts.AgentTraining, data)
+	}()
+	wg.Wait()
+
+	if nutritionErr != nil {
+		return nil, eris.Wrap(nutritionErr, "Nutrition agent failed")
+	}
+	if trainingErr != nil {
+		return nil, eris.Wrap(trainingErr, "Training agent failed")
 	}
 
-	return &Assessment{Content: formatCoachResponse(aiRes)}, nil
+	coordinatorReport, err := s.runAgent(ctx, prompts.AgentCoordinator, &coordinatorInput{
+		Profile:   data.Profile,
+		Nutrition: nutritionReport,
+		Training:  trainingReport,
+	})
+	if err != nil {
+		return nil, eris.Wrap(err, "Coordinator agent failed")
+	}
+
+	return &Assessment{Content: formatAgentReport("🧠 Evaluación Integral", coordinatorReport)}, nil
 }
 
-func renderPromptTemplate(name, tmplStr string, data *AssessmentData) (string, error) {
-	tmpl, err := template.New(name).Parse(tmplStr)
+func (s *Service) runAgent(ctx context.Context, agent prompts.Agent, data any) (*integrations.AgentReport, error) {
+	systemPrompt, userPrompt, err := prompts.Render(agent, data)
 	if err != nil {
-		return "", err
+		return nil, eris.Wrapf(err, "Error rendering prompt templates for agent %s", agent)
 	}
 
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", err
+	report, err := s.aiServ.Coach(ctx, systemPrompt, userPrompt)
+	if err != nil {
+		return nil, eris.Wrapf(err, "Assessment error calling AI for agent %s", agent)
 	}
 
-	return buf.String(), nil
+	return report, nil
 }
 
-func formatCoachResponse(resp *integrations.CoachResponse) string {
+func formatAgentReport(title string, report *integrations.AgentReport) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "*1\\. Balance de Macros y Masa Muscular*\n")
-	fmt.Fprintf(&b, "• *Resumen:* %s\n", helper.EscapeText(resp.MacrosAndMuscle.ProteinAndCaloriesSummary))
-	fmt.Fprintf(&b, "• *Síntesis proteica alcanzada:* %s\n", boolLabel(resp.MacrosAndMuscle.ProteinSynthesisReached))
-	fmt.Fprintf(&b, "• *Justificación:* %s\n\n", helper.EscapeText(resp.MacrosAndMuscle.Justification))
+	fmt.Fprintf(&b, "*%s*\n", helper.EscapeText(title))
+	fmt.Fprintf(&b, "%s\n", helper.EscapeText(report.Summary))
 
-	fmt.Fprintf(&b, "*2\\. Microbiota y Longevidad*\n")
-	fmt.Fprintf(&b, "• *Plantas distintas:* %d\n", resp.MicrobiotaAndLongevity.DistinctPlantsCount)
-	if len(resp.MicrobiotaAndLongevity.FibersAndPolyphenols) > 0 {
-		fmt.Fprintf(&b, "• *Fibras y polifenoles:* %s\n", helper.EscapeText(strings.Join(resp.MicrobiotaAndLongevity.FibersAndPolyphenols, ", ")))
-	}
-	fmt.Fprintf(&b, "• *Ritmo circadiano e inflamación:* %s\n\n", helper.EscapeText(resp.MicrobiotaAndLongevity.CircadianAndInflammation))
+	writeReportList(&b, "🔎 Observaciones", report.Observations)
+	writeReportList(&b, "⚠️ Alertas", report.Alerts)
+	writeReportList(&b, "🎯 Próximos pasos", report.Actions)
 
-	fmt.Fprintf(&b, "*3\\. Evaluación Calórica*\n")
-	fmt.Fprintf(&b, "• *Objetivo diario estimado:* %d kcal\n", resp.CalorieAssessment.EstimatedDailyTargetKcal)
-	fmt.Fprintf(&b, "• *Ingesta estimada:* %d kcal\n", resp.CalorieAssessment.EstimatedIntakeKcal)
-	fmt.Fprintf(&b, "• *Suficiente para objetivos:* %s\n", boolLabel(resp.CalorieAssessment.SufficientForGoals))
-	fmt.Fprintf(&b, "• *Ajuste:* %s\n", helper.EscapeText(resp.CalorieAssessment.AdjustmentExplanation))
-	if len(resp.CalorieAssessment.FoodsToAddOrRemove) > 0 {
-		fmt.Fprintf(&b, "• *Alimentos a añadir o quitar:*\n")
-		for _, food := range resp.CalorieAssessment.FoodsToAddOrRemove {
-			fmt.Fprintf(&b, "  \\- %s\n", helper.EscapeText(food))
-		}
-	}
-	b.WriteString("\n")
-
-	if len(resp.ActionPlan) > 0 {
-		fmt.Fprintf(&b, "*4\\. Plan de Acción*\n")
-		for _, item := range resp.ActionPlan {
-			fmt.Fprintf(&b, "• *%s:* %s\n", actionTypeLabel(item.Type), helper.EscapeText(item.Recommendation))
-			if justification := escapeInlineSingleLine(item.Justification); justification != "" {
-				fmt.Fprintf(&b, "  _%s_\n", justification)
-			}
-		}
-		b.WriteString("\n")
-	}
-
-	if resp.Routine != nil {
-		fmt.Fprintf(&b, "*🏋️ Rutina de Entrenamiento*\n")
-		fmt.Fprintf(&b, "• *Enfoque:* %s\n", helper.EscapeText(resp.Routine.Focus))
-		fmt.Fprintf(&b, "• *Calentamiento:* %s\n", helper.EscapeText(resp.Routine.Warmup))
-		for _, ex := range resp.Routine.Exercises {
-			fmt.Fprintf(&b, "• *%s* \\(%s\\)\n", escapeInlineSingleLine(ex.Name), escapeInlineSingleLine(ex.Prescription))
-			if notes := escapeInlineSingleLine(ex.Notes); notes != "" {
-				fmt.Fprintf(&b, "  _%s_\n", notes)
-			}
-		}
-		fmt.Fprintf(&b, "• *Finisher:* %s\n\n", helper.EscapeText(resp.Routine.Finisher))
-	}
-
-	fmt.Fprintf(&b, "*💬 Comentario Final*\n%s", helper.EscapeText(resp.FinalComment))
-
-	return b.String()
+	return strings.TrimSpace(b.String())
 }
 
-func escapeInlineSingleLine(s string) string {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return ""
+func writeReportList(b *strings.Builder, heading string, items []string) {
+	if len(items) == 0 {
+		return
 	}
-	singleLine := strings.Join(strings.Fields(trimmed), " ")
-	return helper.EscapeText(singleLine)
-}
 
-func boolLabel(v bool) string {
-	if v {
-		return "✅ Sí"
-	}
-	return "❌ No"
-}
-
-func actionTypeLabel(t string) string {
-	switch t {
-	case "remove":
-		return "🗑️ Eliminar o reducir"
-	case "substitute":
-		return "🔄 Sustituir"
-	case "add_on":
-		return "➕ Añadir"
-	default:
-		return helper.EscapeText(t)
+	fmt.Fprintf(b, "\n*%s*\n", helper.EscapeText(heading))
+	for _, item := range items {
+		fmt.Fprintf(b, "• %s\n", helper.EscapeText(item))
 	}
 }

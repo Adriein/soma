@@ -10,7 +10,7 @@ import (
 
 	"github.com/adriein/soma/app/internal/workout"
 	"github.com/adriein/soma/app/pkg/constants"
-	"github.com/playwright-community/playwright-go"
+	"github.com/mxschmitt/playwright-go"
 	"github.com/rotisserie/eris"
 )
 
@@ -173,7 +173,41 @@ func (a *HevyAdapter) ExportCSV(ctx context.Context) ([]byte, error) {
 	})
 
 	if isAuthPage(page) {
-		return nil, fmt.Errorf("%w: redirected to login page; run 'soma hevy-login' to renew your session", workout.ErrAuthExpired)
+		// Chromium cannot open the same persistent profile twice, so close the
+		// headless context before reopening it visibly for interactive login.
+		if err := browserCtx.Close(); err != nil {
+			return nil, eris.Wrap(err, "failed to close headless browser before interactive login")
+		}
+		browserCtx, err = pw.Chromium.LaunchPersistentContext(
+			a.cfg.ProfileDir,
+			playwright.BrowserTypeLaunchPersistentContextOptions{
+				Headless:        new(false),
+				AcceptDownloads: new(true),
+			},
+		)
+		if err != nil {
+			return nil, eris.Wrap(err, "failed to open visible Chromium for Hevy login")
+		}
+		page, err = firstOrNewPage(browserCtx)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Println("Hevy login is required. Complete it in the browser window to continue exporting.")
+		if _, err := page.Goto(a.cfg.LoginURL, playwright.PageGotoOptions{
+			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+			Timeout:   new(timeoutMs),
+		}); err != nil {
+			return nil, eris.Wrap(err, "failed to open Hevy login page")
+		}
+		if err := waitForHevyLogin(ctx, page, a.cfg.Timeout); err != nil {
+			return nil, fmt.Errorf("%w: interactive login did not complete: %v", workout.ErrAuthExpired, err)
+		}
+		if _, err := page.Goto(a.cfg.ExportURL, playwright.PageGotoOptions{
+			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+			Timeout:   new(a.effectiveTimeoutMs(ctx)),
+		}); err != nil {
+			return nil, eris.Wrap(err, "failed to return to Hevy export page after login")
+		}
 	}
 
 	exportBtn := page.Locator(
@@ -185,7 +219,7 @@ func (a *HevyAdapter) ExportCSV(ctx context.Context) ([]byte, error) {
 		Timeout: new(minFloat(timeoutMs, 15000)),
 	}); err != nil {
 		if isAuthPage(page) {
-			return nil, fmt.Errorf("%w: session expired; run 'soma hevy-login' to renew your session", workout.ErrAuthExpired)
+			return nil, fmt.Errorf("%w: login is still required", workout.ErrAuthExpired)
 		}
 		return nil, eris.Wrapf(workout.ErrExportUnavailable, "export button not found: %v", err)
 	}
@@ -219,6 +253,31 @@ func (a *HevyAdapter) ExportCSV(ctx context.Context) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+func waitForHevyLogin(ctx context.Context, page playwright.Page, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if page.IsClosed() {
+			return eris.New("browser closed before login completed")
+		}
+		if !isAuthPage(page) {
+			// Let Hevy finish writing the authenticated session to the profile.
+			time.Sleep(1500 * time.Millisecond)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return eris.New("timed out waiting for login")
+		case <-ticker.C:
+		}
+	}
 }
 
 func (a *HevyAdapter) effectiveTimeoutMs(ctx context.Context) float64 {
