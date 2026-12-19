@@ -14,7 +14,9 @@ type State string
 const (
 	StateAwaitingDays   State = "awaiting_days"
 	StateAwaitingAction State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
+	StateRunning        State = "running"
 	StateCompleted      State = "completed"
+	StateCancelled      State = "cancelled"
 )
 
 type Role string

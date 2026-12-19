@@ -26,6 +26,7 @@ const (
 	CoachSystemTmpl                     = "coach_system"
 	CoachUserTmpl                       = "coach_user"
 	AssessmentChunkMaxCharLength        = 2000
+	MaxEvalDays                         = 90
 	CtxSessionID                 ctxKey = "SessionID"
 )
 
@@ -71,49 +72,44 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 	ctx = context.WithValue(ctx, CtxSessionID, sessionID)
 
-	if _, err := s.customerServ.GetCustomer(ctx, chatID); err != nil {
-		s.logger.Error(
-			"Failed to fetch customer",
-			"session_id", sessionID,
-			"chat_id", chatID,
-			"error", err,
-		)
-
-		errorFeedback := integrations.OutgoingMessage{
-			ChatID:    chatID,
-			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n❌ Error al iniciar la sesión", sessionID),
-			ParseMode: integrations.TelegramMarkdownV2,
-		}
-
-		if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
-			s.logger.Error(
-				"Failed to send error feedback message",
-				"session_id", sessionID,
-				"chat_id", chatID,
-				"error", sendErr,
+	if active, err := s.sessionRepo.GetActiveByChatID(ctx, chatID); err != nil {
+		if !errors.Is(err, ErrSessionNotFound) {
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				sessionID,
+				"❌ Error al iniciar la sesión\\.",
+				"Failed to check active coach session",
+				eris.Wrap(err, "Check active session"),
 			)
-
-			return eris.Wrap(sendErr, "Send error feedback")
 		}
+	} else {
+		active.State = StateCancelled
+		if saveErr := s.sessionRepo.Save(ctx, active); saveErr != nil {
+			s.logger.Error(
+				"Failed to close previous active session",
+				"session_id", active.Slug,
+				"chat_id", chatID,
+				"error", saveErr,
+			)
+		}
+	}
 
-		return eris.Wrap(err, "Fetch customer")
+	if _, err := s.customerServ.GetCustomer(ctx, chatID); err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al iniciar la sesión\\.",
+			"Failed to fetch customer",
+			eris.Wrap(err, "Fetch customer"),
+		)
 	}
 
 	startingQuestion := integrations.OutgoingMessage{
 		ChatID:    chatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada\\. ¿Cuantos días quieres analizar?", sessionID),
 		ParseMode: integrations.TelegramMarkdownV2,
-	}
-
-	if err := s.bot.SendMessage(ctx, startingQuestion); err != nil {
-		s.logger.Error(
-			"Failed to send starting question",
-			"session_id", sessionID,
-			"chat_id", chatID,
-			"error", err,
-		)
-
-		return eris.Wrap(err, "Send error feedback")
 	}
 
 	session := &Session{
@@ -135,49 +131,34 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 	}
 
 	if err := s.sessionRepo.Save(ctx, session); err != nil {
-		s.logger.Error(
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al guardar la sesión\\.",
 			"Failed to save coach session",
+			eris.Wrap(err, "Save coach session"),
+		)
+	}
+
+	if err := s.bot.SendMessage(ctx, startingQuestion); err != nil {
+		s.logger.Error(
+			"Failed to send starting question",
 			"session_id", sessionID,
 			"chat_id", chatID,
 			"error", err,
 		)
 
-		return eris.Wrap(err, "Save coach session")
+		return eris.Wrap(err, "Send starting question")
 	}
 
 	return nil
 }
 
 func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) error {
-	session, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
-	if err != nil {
-		if errors.Is(err, ErrSessionNotFound) {
-			noSessionMsg := integrations.OutgoingMessage{
-				ChatID:    chatID,
-				Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
-				ParseMode: integrations.TelegramMarkdownV2,
-			}
-
-			if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
-				s.logger.Error(
-					"Failed sending domain error feedback",
-					"chat_id", chatID,
-					"error", err,
-				)
-
-				return eris.Wrap(sendErr, "Send no active session feedback")
-			}
-
-			return nil
-		}
-
-		s.logger.Error(
-			"Failed to fetch active coach session",
-			"chat_id", chatID,
-			"error", err,
-		)
-
-		return eris.Wrap(err, "Get active session")
+	session, err := s.getActiveSessionOrNotify(ctx, chatID)
+	if err != nil || session == nil {
+		return err
 	}
 
 	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
@@ -188,11 +169,13 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		Timestamp: clock.Timestamp(),
 	})
 
+	trimmed := strings.TrimSpace(input)
+
 	switch session.State {
 	case StateAwaitingDays:
-		days, convErr := strconv.Atoi(strings.TrimSpace(input))
-		if convErr != nil || days <= 0 {
-			reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔢 Por favor, indica un número válido de días \\(mayor que 0\\)\\.", session.Slug)
+		days, convErr := strconv.Atoi(trimmed)
+		if convErr != nil || days <= 0 || days > MaxEvalDays {
+			reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔢 Por favor, indica un número válido de días \\(entre 1 y %d\\)\\.", session.Slug, MaxEvalDays)
 			if err := s.sendBotTurn(ctx, session, reply); err != nil {
 				return err
 			}
@@ -203,7 +186,13 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		session.EvalDays = days
 		session.State = StateAwaitingAction
 
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde */run* para iniciar el análisis o *cancel* para cancelar la sesión\\.", session.Slug, days)
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde */run* para iniciar el análisis o */cancel* para cancelar la sesión\\.", session.Slug, days)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+
+	case StateRunning:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⏳ Ya hay un análisis en curso\\. Espera a que termine\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
@@ -212,54 +201,26 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
-
-		return nil
 	}
 
 	if err := s.sessionRepo.Save(ctx, session); err != nil {
-		s.logger.Error(
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			session.Slug,
+			"❌ Error al guardar la sesión\\.",
 			"Failed to save coach session",
-			"session_id", session.Slug,
-			"chat_id", chatID,
-			"error", err,
+			eris.Wrap(err, "Save coach session"),
 		)
-
-		return eris.Wrap(err, "Save coach session")
 	}
 
 	return nil
 }
 
 func (s *Service) RunSession(ctx context.Context, chatID int64) error {
-	session, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
-	if err != nil {
-		if errors.Is(err, ErrSessionNotFound) {
-			noSessionMsg := integrations.OutgoingMessage{
-				ChatID:    chatID,
-				Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
-				ParseMode: integrations.TelegramMarkdownV2,
-			}
-
-			if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
-				s.logger.Error(
-					"Failed sending domain error feedback",
-					"chat_id", chatID,
-					"error", sendErr,
-				)
-
-				return eris.Wrap(sendErr, "Send no active session feedback")
-			}
-
-			return nil
-		}
-
-		s.logger.Error(
-			"Failed to fetch active coach session",
-			"chat_id", chatID,
-			"error", err,
-		)
-
-		return eris.Wrap(err, "Get active session")
+	session, err := s.getActiveSessionOrNotify(ctx, chatID)
+	if err != nil || session == nil {
+		return err
 	}
 
 	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
@@ -271,39 +232,40 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 	})
 
 	switch session.State {
+	case StateRunning:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⏳ El análisis ya está en curso\\. Espera a que termine\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
 	case StateAwaitingAction:
 		cust, err := s.customerServ.GetCustomer(ctx, chatID)
 		if err != nil {
-			s.logger.Error(
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error obteniendo el perfil\\.",
 				"Failed to fetch customer",
-				"session_id", session.Slug,
-				"chat_id", chatID,
-				"error", err,
+				eris.Wrap(err, "Fetch customer"),
 			)
-
-			errorFeedback := integrations.OutgoingMessage{
-				ChatID:    chatID,
-				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n❌ Error obteniendo el perfil", session.Slug),
-				ParseMode: integrations.TelegramMarkdownV2,
-			}
-
-			if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
-				s.logger.Error(
-					"Failed to send error feedback message",
-					"session_id", session.Slug,
-					"chat_id", chatID,
-					"error", sendErr,
-				)
-
-				return eris.Wrap(sendErr, "Send error feedback")
-			}
-
-			return eris.Wrap(err, "Fetch customer")
 		}
+
+		session.State = StateRunning
 
 		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔍 Iniciando el análisis\\.\\.\\.", session.Slug)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
+		}
+
+		if err := s.sessionRepo.Save(ctx, session); err != nil {
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al iniciar el análisis\\.",
+				"Failed to save running coach session",
+				eris.Wrap(err, "Save running coach session"),
+			)
 		}
 
 		data := AssessmentData{
@@ -312,69 +274,89 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 			Plan:    strings.TrimSpace(prompts.InitialPlan),
 		}
 
-		meals, err := s.collectMeals(ctx, &data)
+		meals, err := s.collectMeals(ctx, session.Slug, &data)
 		if err != nil {
-			s.logger.Error(
+			s.revertSessionToAwaitingAction(ctx, session)
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al obtener las comidas de FatSecret\\. Inténtalo de nuevo más tarde\\.",
 				"Failed to collect meals",
-				"session_id", session.Slug,
-				"chat_id", chatID,
-				"error", err,
+				err,
 			)
-
-			return err
 		}
 
 		data.Diet = meals
 
-		workouts, err := s.collectWorkouts(ctx, &data)
+		workouts, err := s.collectWorkouts(ctx, session.Slug, &data)
 		if err != nil {
-			s.logger.Error(
+			s.revertSessionToAwaitingAction(ctx, session)
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al obtener los entrenamientos de Hevy\\. Inténtalo de nuevo más tarde\\.",
 				"Failed to collect workouts",
-				"session_id", session.Slug,
-				"chat_id", chatID,
-				"error", err,
+				err,
 			)
-
-			return err
 		}
 
 		data.Workouts = workouts
 
-		assessment, err := s.aiAssessment(ctx, &data)
+		assessment, err := s.aiAssessment(ctx, session.Slug, &data)
 		if err != nil {
-			s.logger.Error(
-				"Failed to run AI assessment",
-				"session_id", session.Slug,
-				"chat_id", chatID,
-				"error", err,
-			)
+			s.revertSessionToAwaitingAction(ctx, session)
 
-			return err
+			userMsg := "❌ Error al generar el análisis con la IA\\. Inténtalo de nuevo más tarde\\."
+			if errors.Is(err, integrations.ErrAISpikeDemand) {
+				userMsg = "⏳ Modelo no disponible, por favor inténtalo luego\\."
+			}
+
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				userMsg,
+				"Failed to run AI assessment",
+				err,
+			)
 		}
 
+		header := fmt.Sprintf("*SomaBot \\#%s*\n\n", session.Slug)
+
 		var chunks []string
-		if len(assessment.Content) >= integrations.TelegramMaxMessageCharLength {
+		if len(header)+len(assessment.Content) >= integrations.TelegramMaxMessageCharLength {
 			chunks = helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
 		} else {
 			chunks = []string{assessment.Content}
 		}
 
 		for _, chunk := range chunks {
-			text := fmt.Sprintf("*SomaBot \\#%s*\n\n%s", session.Slug, chunk)
+			text := header + chunk
 
 			if err := helper.ValidateMarkdownV2(text); err != nil {
-				s.logger.Error(
+				s.revertSessionToAwaitingAction(ctx, session)
+				return s.notifyFailure(
+					ctx,
+					chatID,
+					session.Slug,
+					"❌ Error al formatear la respuesta del análisis\\.",
 					"Failed to validate assessment markdown",
-					"session_id", session.Slug,
-					"chat_id", chatID,
-					"error", err,
+					eris.Wrap(err, "Validate markdown"),
 				)
-
-				return eris.Wrap(err, "Validate markdown")
 			}
 
 			if err := s.sendBotTurn(ctx, session, text); err != nil {
-				return err
+				s.revertSessionToAwaitingAction(ctx, session)
+				return s.notifyFailure(
+					ctx,
+					chatID,
+					session.Slug,
+					"❌ Error al enviar el análisis\\.",
+					"Failed to send assessment chunk",
+					err,
+				)
 			}
 		}
 
@@ -384,26 +366,147 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
-
-		return nil
 	}
 
 	if err := s.sessionRepo.Save(ctx, session); err != nil {
-		s.logger.Error(
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			session.Slug,
+			"❌ Error al guardar la sesión\\.",
 			"Failed to save coach session",
-			"session_id", session.Slug,
-			"chat_id", chatID,
-			"error", err,
+			eris.Wrap(err, "Save coach session"),
 		)
-
-		return eris.Wrap(err, "Save coach session")
 	}
 
 	return nil
 }
 
 func (s *Service) CancelSession(ctx context.Context, chatID int64) error {
+	session, err := s.getActiveSessionOrNotify(ctx, chatID)
+	if err != nil || session == nil {
+		return err
+	}
+
+	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
+
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleUser,
+		Text:      "/cancel",
+		Timestamp: clock.Timestamp(),
+	})
+
+	return s.cancelSession(ctx, session)
+}
+
+func (s *Service) cancelSession(ctx context.Context, session *Session) error {
+	session.State = StateCancelled
+
+	reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🛑 Sesión cancelada\\.", session.Slug)
+	if err := s.sendBotTurn(ctx, session, reply); err != nil {
+		return err
+	}
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		return s.notifyFailure(
+			ctx,
+			session.ChatID,
+			session.Slug,
+			"❌ Error al cancelar la sesión\\.",
+			"Failed to save cancelled coach session",
+			eris.Wrap(err, "Save cancelled coach session"),
+		)
+	}
+
 	return nil
+}
+
+func (s *Service) getActiveSessionOrNotify(ctx context.Context, chatID int64) (*Session, error) {
+	session, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
+	if err == nil {
+		return session, nil
+	}
+
+	if errors.Is(err, ErrSessionNotFound) {
+		noSessionMsg := integrations.OutgoingMessage{
+			ChatID:    chatID,
+			Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
+			ParseMode: integrations.TelegramMarkdownV2,
+		}
+
+		if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
+			s.logger.Error(
+				"Failed sending domain error feedback",
+				"chat_id", chatID,
+				"error", sendErr,
+			)
+
+			return nil, eris.Wrap(sendErr, "Send no active session feedback")
+		}
+
+		return nil, nil
+	}
+
+	s.logger.Error(
+		"Failed to fetch active coach session",
+		"chat_id", chatID,
+		"error", err,
+	)
+
+	errMsg := integrations.OutgoingMessage{
+		ChatID:    chatID,
+		Text:      "*SomaBot*\n\n❌ Error al recuperar la sesión activa\\.",
+		ParseMode: integrations.TelegramMarkdownV2,
+	}
+	if sendErr := s.bot.SendMessage(ctx, errMsg); sendErr != nil {
+		s.logger.Error(
+			"Failed to send active session error feedback",
+			"chat_id", chatID,
+			"error", sendErr,
+		)
+	}
+
+	return nil, eris.Wrap(err, "Get active session")
+}
+
+func (s *Service) notifyFailure(ctx context.Context, chatID int64, sessionID, userText, logMsg string, err error) error {
+	s.logger.Error(
+		logMsg,
+		"session_id", sessionID,
+		"chat_id", chatID,
+		"error", err,
+	)
+
+	errorFeedback := integrations.OutgoingMessage{
+		ChatID:    chatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, userText),
+		ParseMode: integrations.TelegramMarkdownV2,
+	}
+
+	if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
+		s.logger.Error(
+			"Failed to send error feedback message",
+			"session_id", sessionID,
+			"chat_id", chatID,
+			"error", sendErr,
+		)
+
+		return eris.Wrap(sendErr, "Send error feedback")
+	}
+
+	return err
+}
+
+func (s *Service) revertSessionToAwaitingAction(ctx context.Context, session *Session) {
+	session.State = StateAwaitingAction
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		s.logger.Error(
+			"Failed to revert session state",
+			"session_id", session.Slug,
+			"chat_id", session.ChatID,
+			"error", err,
+		)
+	}
 }
 
 func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string) error {
@@ -433,10 +536,10 @@ func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string
 	return nil
 }
 
-func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*DiaryEntry, error) {
+func (s *Service) collectMeals(ctx context.Context, sessionID string, data *AssessmentData) ([]*DiaryEntry, error) {
 	feedback := integrations.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🍉 Usando Fatsecret tool\\.\\.\\.", ctx.Value(CtxSessionID)),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🍉 Usando Fatsecret tool\\.\\.\\.", sessionID),
 		ParseMode: integrations.TelegramMarkdownV2,
 	}
 
@@ -445,42 +548,33 @@ func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*Di
 	}
 
 	now := clock.Now()
+	creds := nutrition.Credentials{
+		Token:    data.Profile.Token,
+		Secret:   data.Profile.TokenSecret,
+		Verifier: data.Profile.TokenVerifier,
+	}
 
-	targetDate := now.AddDate(0, 0, -data.Days)
+	results := make([]*DiaryEntry, 0, data.Days)
 
-	dur := now.Sub(targetDate)
-
-	daysElapsed := int(dur.Hours() / 24)
-
-	var results []*DiaryEntry
-
-	for day := daysElapsed; day >= 0; day-- {
-		creds := nutrition.Credentials{
-			Token:    data.Profile.Token,
-			Secret:   data.Profile.TokenSecret,
-			Verifier: data.Profile.TokenVerifier,
-		}
-
+	for day := data.Days - 1; day >= 0; day-- {
 		meals, err := s.nutritionTool.Get(ctx, creds, day)
 		if err != nil {
 			return nil, eris.Wrapf(err, "Error fetching meals in day: %d", day)
 		}
 
-		entry := &DiaryEntry{
+		results = append(results, &DiaryEntry{
 			Date:  now.AddDate(0, 0, -day),
 			Meals: meals,
-		}
-
-		results = append(results, entry)
+		})
 	}
 
 	return results, nil
 }
 
-func (s *Service) collectWorkouts(ctx context.Context, data *AssessmentData) ([]*workout.Workout, error) {
+func (s *Service) collectWorkouts(ctx context.Context, sessionID string, data *AssessmentData) ([]*workout.Workout, error) {
 	feedback := integrations.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🏋️ Usando Hevy tool\\.\\.\\.", ctx.Value(CtxSessionID)),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🏋️ Usando Hevy tool\\.\\.\\.", sessionID),
 		ParseMode: integrations.TelegramMarkdownV2,
 	}
 
@@ -496,7 +590,7 @@ func (s *Service) collectWorkouts(ctx context.Context, data *AssessmentData) ([]
 	return workouts, nil
 }
 
-func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Assessment, error) {
+func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *AssessmentData) (*Assessment, error) {
 	systemPrompt, err := renderPromptTemplate(CoachSystemTmpl, prompts.NutritionCoachSystemPromptTmpl, data)
 	if err != nil {
 		return nil, eris.Wrap(err, "Error rendering system prompt template")
@@ -509,7 +603,7 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 
 	feedback := integrations.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", ctx.Value(CtxSessionID)),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", sessionID),
 		ParseMode: integrations.TelegramMarkdownV2,
 	}
 
@@ -519,19 +613,7 @@ func (s *Service) aiAssessment(ctx context.Context, data *AssessmentData) (*Asse
 
 	aiRes, err := s.aiServ.Coach(ctx, systemPrompt, userPrompt)
 	if err != nil {
-		if errors.Is(err, integrations.ErrAISpikeDemand) {
-			feedback = integrations.OutgoingMessage{
-				ChatID:    data.Profile.TelegramChatID,
-				Text:      fmt.Sprintf("*SomaBot \\#%s*\n⏳ Modelo no disponible, porfavor intentelo luego\\.", ctx.Value(CtxSessionID)),
-				ParseMode: integrations.TelegramMarkdownV2,
-			}
-
-			if err := s.bot.SendMessage(ctx, feedback); err != nil {
-				return nil, eris.Wrap(err, "Error sending feedback message")
-			}
-		}
-
-		return nil, eris.Wrap(err, "Assesment error calling AI")
+		return nil, eris.Wrap(err, "Assessment error calling AI")
 	}
 
 	return &Assessment{Content: formatCoachResponse(aiRes)}, nil

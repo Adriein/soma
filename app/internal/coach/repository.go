@@ -177,13 +177,13 @@ func (r *SQLiteSessionRepository) GetActiveByChatID(ctx context.Context, chatID 
 			socs_date_add,
 			socs_date_upd
 		FROM so_coach_session
-		WHERE socs_chat_id = ? AND socs_state != ?
+		WHERE socs_chat_id = ? AND socs_state NOT IN (?, ?)
 		ORDER BY socs_date_add DESC, socs_id DESC
 		LIMIT 1;
 	`
 
 	var s Session
-	if err := r.connection.QueryRowContext(ctx, sessionQuery, chatID, StateCompleted).Scan(
+	if err := r.connection.QueryRowContext(ctx, sessionQuery, chatID, StateCompleted, StateCancelled).Scan(
 		&s.ID,
 		&s.Slug,
 		&s.ChatID,
