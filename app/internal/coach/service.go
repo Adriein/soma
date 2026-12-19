@@ -326,6 +326,20 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 
 		data.Diet = meals
 
+		workouts, err := s.collectWorkouts(ctx, &data)
+		if err != nil {
+			s.logger.Error(
+				"Failed to collect workouts",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", err,
+			)
+
+			return err
+		}
+
+		data.Workouts = workouts
+
 		assessment, err := s.aiAssessment(ctx, &data)
 		if err != nil {
 			s.logger.Error(
@@ -466,7 +480,7 @@ func (s *Service) collectMeals(ctx context.Context, data *AssessmentData) ([]*Di
 func (s *Service) collectWorkouts(ctx context.Context, data *AssessmentData) ([]*workout.Workout, error) {
 	feedback := integrations.OutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
-		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🍉 Usando Hevy tool\\.\\.\\.", ctx.Value(CtxSessionID)),
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🏋️ Usando Hevy tool\\.\\.\\.", ctx.Value(CtxSessionID)),
 		ParseMode: integrations.TelegramMarkdownV2,
 	}
 
@@ -475,9 +489,8 @@ func (s *Service) collectWorkouts(ctx context.Context, data *AssessmentData) ([]
 	}
 
 	workouts, err := s.workoutTool.Get(ctx, data.Days)
-
 	if err != nil {
-
+		return nil, eris.Wrap(err, "Error using hevy tool")
 	}
 
 	return workouts, nil
