@@ -102,13 +102,13 @@ func initLogger(env string) *slog.Logger {
 
 func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 	telegram := integrations.NewTelegramBot()
-	fsApi := integrations.NewFatSecret()
-	aiAPI := integrations.NewGemini()
+	fsAPI := integrations.NewFatSecret()
+	aiAPI := integrations.NewGemini(logger)
 
 	customerRepo := customer.NewSQLiteCustomerRepository(db)
-	customerServ := customer.NewService(fsApi, telegram, customerRepo)
+	customerServ := customer.NewService(fsAPI, telegram, customerRepo)
 
-	nutritionTool := nutrition.NewTool(fsApi)
+	nutritionTool := nutrition.NewTool(fsAPI)
 
 	hevyAdapter := integrations.NewHevyAdapter(integrations.DefaultHevyConfig())
 	workoutTool := workout.NewTool(hevyAdapter)

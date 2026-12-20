@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/adriein/soma/app/internal/customer"
 	"github.com/adriein/soma/app/internal/nutrition"
@@ -604,30 +603,14 @@ func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *Asse
 		return nil, eris.Wrap(err, "Error sending feedback message")
 	}
 
-	var (
-		wg              sync.WaitGroup
-		nutritionReport *integrations.AgentReport
-		trainingReport  *integrations.AgentReport
-		nutritionErr    error
-		trainingErr     error
-	)
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		nutritionReport, nutritionErr = s.runAgent(ctx, prompts.AgentNutrition, data)
-	}()
-	go func() {
-		defer wg.Done()
-		trainingReport, trainingErr = s.runAgent(ctx, prompts.AgentTraining, data)
-	}()
-	wg.Wait()
-
-	if nutritionErr != nil {
-		return nil, eris.Wrap(nutritionErr, "Nutrition agent failed")
+	nutritionReport, err := s.runAgent(ctx, prompts.AgentNutrition, data)
+	if err != nil {
+		return nil, eris.Wrap(err, "Nutrition agent failed")
 	}
-	if trainingErr != nil {
-		return nil, eris.Wrap(trainingErr, "Training agent failed")
+
+	trainingReport, err := s.runAgent(ctx, prompts.AgentTraining, data)
+	if err != nil {
+		return nil, eris.Wrap(err, "Training agent failed")
 	}
 
 	coordinatorReport, err := s.runAgent(ctx, prompts.AgentCoordinator, &coordinatorInput{
@@ -648,7 +631,7 @@ func (s *Service) runAgent(ctx context.Context, agent prompts.Agent, data any) (
 		return nil, eris.Wrapf(err, "Error rendering prompt templates for agent %s", agent)
 	}
 
-	report, err := s.aiServ.Coach(ctx, systemPrompt, userPrompt)
+	report, err := s.aiServ.Ask(ctx, systemPrompt, userPrompt)
 	if err != nil {
 		return nil, eris.Wrapf(err, "Assessment error calling AI for agent %s", agent)
 	}

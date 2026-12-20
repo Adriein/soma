@@ -1,10 +1,13 @@
+// Package integrations
 package integrations
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -13,7 +16,15 @@ import (
 	"github.com/rotisserie/eris"
 )
 
-const GeminiURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent"
+const GeminiURL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+
+var geminiModels = []string{
+	"gemini-3.5-flash-lite",
+	"gemini-3.5-flash",
+	"gemini-3.6-flash",
+	"gemini-3.8-flash",
+	"gemini-3.1-flash-lite",
+}
 
 var ErrAISpikeDemand = eris.New("Model currently experiencing high demand")
 
@@ -69,18 +80,20 @@ type AgentReport struct {
 // --- Client ---
 
 type AI interface {
-	Coach(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error)
+	Ask(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error)
 }
 
 type Gemini struct {
 	httpClient *http.Client
+	logger     *slog.Logger
 }
 
-func NewGemini() *Gemini {
+func NewGemini(logger *slog.Logger) *Gemini {
 	return &Gemini{
 		httpClient: &http.Client{
-			Timeout: 60 * time.Second,
+			Timeout: 120 * time.Second,
 		},
+		logger: logger,
 	}
 }
 
@@ -117,8 +130,9 @@ func agentReportSchema() *Schema {
 	}
 }
 
-func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error) {
+func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error) {
 	apiKey := os.Getenv(constants.GeminiApiKey)
+
 	if apiKey == "" {
 		return nil, eris.New("Gemini API key is missing")
 	}
@@ -142,47 +156,67 @@ func (g *Gemini) Coach(ctx context.Context, systemPrompt, userPrompt string) (*A
 
 	jsonData, err := json.Marshal(reqBody)
 	if err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error marshaling request json")
+		return nil, eris.Wrap(err, "Gemini error marshaling request json")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, GeminiURL, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error creating request")
-	}
+	var (
+		resBody   []byte
+		succeeded bool
+	)
 
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-goog-api-key", apiKey)
-
-	resp, err := g.httpClient.Do(req)
-	if err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error doing request")
-	}
-	defer resp.Body.Close()
-
-	resBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error reading response")
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusServiceUnavailable {
-			return nil, ErrAISpikeDemand
+	for _, model := range geminiModels {
+		g.logger.Debug("Trying Gemini model", "model", model)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf(GeminiURL, model), bytes.NewReader(jsonData))
+		if err != nil {
+			return nil, eris.Wrap(err, "Gemini error creating request")
 		}
-		return nil, eris.Errorf("Gemini response error, %s with http code %d", string(resBody), resp.StatusCode)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-goog-api-key", apiKey)
+
+		resp, err := g.httpClient.Do(req)
+		if err != nil {
+			return nil, eris.Wrap(err, "Gemini error doing request")
+		}
+		resBody, err = io.ReadAll(resp.Body)
+
+		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
+			err = eris.Wrap(closeErr, "Gemini error closing response body")
+		}
+
+		if err != nil {
+			return nil, eris.Wrap(err, "Gemini error reading response")
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode == http.StatusServiceUnavailable {
+				g.logger.Debug("Model unavaliable", "model", model, "response", string(resBody))
+				continue
+			}
+
+			return nil, eris.Errorf("Gemini response error, %s with http code %d", string(resBody), resp.StatusCode)
+		}
+
+		succeeded = true
+
+		break
+	}
+
+	if !succeeded {
+		return nil, ErrAISpikeDemand
 	}
 
 	var rawResp GeminiRawResponse
 	if err := json.Unmarshal(resBody, &rawResp); err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error unmarshaling wrapper response")
+		return nil, eris.Wrap(err, "Gemini error unmarshaling wrapper response")
 	}
 
 	if len(rawResp.Candidates) == 0 || len(rawResp.Candidates[0].Content.Parts) == 0 {
-		return nil, eris.New("Gemini coach, empty candidates in response")
+		return nil, eris.New("Gemini empty candidates in response")
 	}
 
 	var report AgentReport
 	if err := json.Unmarshal([]byte(rawResp.Candidates[0].Content.Parts[0].Text), &report); err != nil {
-		return nil, eris.Wrap(err, "Gemini coach, error unmarshaling structured JSON output")
+		return nil, eris.Wrap(err, "Gemini error unmarshaling structured JSON output")
 	}
 
 	return &report, nil
