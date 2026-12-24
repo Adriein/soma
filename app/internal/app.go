@@ -23,9 +23,10 @@ import (
 )
 
 type Modules struct {
-	Customer customer.CustomerService
-	Worker   *worker.Worker
-	Workout  workout.WorkoutTool
+	Customer       customer.CustomerService
+	TelegramWorker *worker.Worker
+	CoachWorker    *coach.Worker
+	Workout        workout.WorkoutTool
 }
 
 type App struct {
@@ -110,6 +111,7 @@ func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 	customerServ := customer.NewService(fsAPI, telegram, customerRepo)
 
 	nutritionTool := nutrition.NewTool(fsAPI)
+	coachWorker := coach.New(logger, customerServ, nutritionTool, telegram)
 
 	hevyAdapter := integrations.NewHevyAdapter(integrations.DefaultHevyConfig())
 	workoutTool := workout.NewTool(hevyAdapter)
@@ -129,8 +131,9 @@ func initModules(db *sql.DB, logger *slog.Logger) *Modules {
 	worker := worker.New(customerServ, coachServ, logger, telegram)
 
 	return &Modules{
-		Customer: customerServ,
-		Worker:   worker,
-		Workout:  workoutTool,
+		Customer:       customerServ,
+		TelegramWorker: worker,
+		CoachWorker:    coachWorker,
+		Workout:        workoutTool,
 	}
 }

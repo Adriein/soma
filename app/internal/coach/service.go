@@ -554,7 +554,7 @@ func (s *Service) collectMeals(ctx context.Context, sessionID string, data *Asse
 	results := make([]*DiaryEntry, 0, data.Days)
 
 	for day := data.Days - 1; day >= 0; day-- {
-		meals, err := s.nutritionTool.Get(ctx, creds, day)
+		meals, err := s.nutritionTool.GetDays(ctx, creds, day)
 		if err != nil {
 			return nil, eris.Wrapf(err, "Error fetching meals in day: %d", day)
 		}

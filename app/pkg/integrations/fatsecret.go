@@ -126,6 +126,10 @@ func (fs *FatSecret) makeRequestAuth(method string, requestURL string, extraPara
 
 	req, err := fs.buildRequest(method, requestURL, form)
 
+	if err != nil {
+		return nil, eris.Wrap(err, "Failed to build the request")
+	}
+
 	client := &http.Client{}
 
 	resp, err := client.Do(req)
@@ -238,7 +242,7 @@ func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {
 		Name:               fsMeal.Name,
 		FoodID:             fsMeal.FoodID,
 		Iron:               fsMeal.Iron,
-		Meal:               fsMeal.Meal,
+		Meal:               nutrition.MealType(fsMeal.Meal),
 		MonounsaturatedFat: fsMeal.MonounsaturatedFat,
 		NumberOfUnits:      fsMeal.NumberOfUnits,
 		PolyunsaturatedFat: fsMeal.PolyunsaturatedFat,

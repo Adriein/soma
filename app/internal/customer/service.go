@@ -14,6 +14,7 @@ import (
 
 type CustomerService interface {
 	GetCustomer(ctx context.Context, chatID int64) (*Customer, error)
+	GetCustomers(ctx context.Context) ([]*Customer, error)
 	ConnectNutritionApp(ctx context.Context, chatID int64, customerName string) error
 	ExchangeToken(ctx context.Context, chatID int64, tokenVerifier string) error
 }
@@ -34,9 +35,17 @@ func NewService(nutritionAuth integrations.NutritionAuth, bot transport.Bot, rep
 
 func (s *Service) GetCustomer(ctx context.Context, chatID int64) (*Customer, error) {
 	customer, err := s.repo.GetByTelegramChatID(ctx, chatID)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Error fetching customer")
+	}
+
+	return customer, nil
+}
+
+func (s *Service) GetCustomers(ctx context.Context) ([]*Customer, error) {
+	customer, err := s.repo.GetAll(ctx)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error fetching customers")
 	}
 
 	return customer, nil
@@ -72,7 +81,6 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 	}
 
 	oauth, err := s.nutritionAuth.GetToken()
-
 	if err != nil {
 		return eris.Wrap(err, "Error getting the unauthorized token")
 	}
@@ -85,7 +93,6 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 	}
 
 	authURL, err := s.nutritionAuth.AuthorizeToken(oauth)
-
 	if err != nil {
 		return eris.Wrap(err, "Error authorizing the token")
 	}
@@ -130,13 +137,11 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 
 func (s *Service) ExchangeToken(ctx context.Context, chatID int64, tokenVerifier string) error {
 	customer, err := s.repo.GetByTelegramChatID(ctx, chatID)
-
 	if err != nil {
 		return eris.Wrap(err, "Error fetching the customer")
 	}
 
 	verifier, err := strconv.Atoi(tokenVerifier)
-
 	if err != nil {
 		return eris.Wrap(err, "Error converting verifier into an int")
 	}
@@ -148,7 +153,6 @@ func (s *Service) ExchangeToken(ctx context.Context, chatID int64, tokenVerifier
 	}
 
 	oauth, err := s.nutritionAuth.VerifyToken(payload)
-
 	if err != nil {
 		return eris.Wrap(err, "Error exchanging the token")
 	}

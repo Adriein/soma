@@ -71,6 +71,11 @@ func (w *Worker) Dispatch(ctx context.Context, ch <-chan transport.TelegramUpdat
 func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpdate) {
 	w.logger.Debug(fmt.Sprintf("Dispatched update: %+v", update))
 
+	if update.CallbackQuery != nil {
+		w.handleCallback(ctx, update.CallbackQuery)
+		return
+	}
+
 	args := strings.Fields(update.Message.Text)
 
 	if len(args) == 0 {
@@ -109,6 +114,10 @@ func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpda
 			w.logger.Error(eris.ToString(err, true))
 		}
 	}
+}
+
+func (w *Worker) handleCallback(ctx context.Context, callback *transport.TelegramCallbackQuery) {
+	// TODO: Handle callback.Data after the intended behavior is defined.
 }
 
 func (w *Worker) handleConnect(ctx context.Context, update transport.TelegramUpdate) error {

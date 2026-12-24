@@ -42,10 +42,19 @@ type TelegramIncomingMessage struct {
 	Text     string       `json:"text"`
 	Date     int          `json:"date"`
 }
-type TelegramUpdate struct {
-	ID      int                     `json:"update_id"`
+
+type TelegramCallbackQuery struct {
+	ID      string                  `json:"id"`
+	From    TelegramUser            `json:"from"`
 	Message TelegramIncomingMessage `json:"message"`
-	Err     error
+	Data    string                  `json:"data"`
+}
+
+type TelegramUpdate struct {
+	ID            int                     `json:"update_id"`
+	Message       TelegramIncomingMessage `json:"message"`
+	CallbackQuery *TelegramCallbackQuery  `json:"callback_query,omitempty"`
+	Err           error                   `json:"-"`
 }
 
 type getUpdatesPayload struct {
@@ -63,8 +72,9 @@ type TelegramInlineKeyboardMarkup struct {
 }
 
 type InlineKeyboardButton struct {
-	Text string `json:"text"`
-	URL  string `json:"url"`
+	Text         string `json:"text"`
+	URL          string `json:"url,omitempty"`
+	CallbackData string `json:"callback_data,omitempty"`
 }
 
 type TelegramOutgoingMessage struct {

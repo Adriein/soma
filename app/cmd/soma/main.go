@@ -19,8 +19,10 @@ func main() {
 		defer stop()
 		defer app.Modules.Workout.Close()
 
-		app.Modules.Worker.Start(ctx)
-		app.Logger.Info("Soma worker started")
+		app.Modules.TelegramWorker.Start(ctx)
+		app.Modules.CoachWorker.Start(ctx)
+
+		app.Logger.Info("Soma workers started")
 
 		<-ctx.Done()
 		app.Logger.Info("Shutting down Soma worker")

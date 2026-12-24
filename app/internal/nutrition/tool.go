@@ -19,7 +19,8 @@ type Provider interface {
 }
 
 type NutritionTool interface {
-	Get(ctx context.Context, creds Credentials, days int) ([]*Meal, error)
+	GetDays(ctx context.Context, creds Credentials, days int) ([]*Meal, error)
+	GetDay(ctx context.Context, creds Credentials, date time.Time) ([]*Meal, error)
 }
 
 type Tool struct {
@@ -34,11 +35,19 @@ func NewTool(
 	}
 }
 
-func (t *Tool) Get(ctx context.Context, creds Credentials, days int) ([]*Meal, error) {
+func (t *Tool) GetDays(ctx context.Context, creds Credentials, days int) ([]*Meal, error) {
 	from := clock.Now().AddDate(0, 0, -days)
 
 	meals, err := t.provider.GetMeals(ctx, creds, from)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error fetching meals")
+	}
 
+	return meals, nil
+}
+
+func (t *Tool) GetDay(ctx context.Context, creds Credentials, date time.Time) ([]*Meal, error) {
+	meals, err := t.provider.GetMeals(ctx, creds, date)
 	if err != nil {
 		return nil, eris.Wrap(err, "Error fetching meals")
 	}

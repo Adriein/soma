@@ -1,6 +1,14 @@
 // Package nutrition
 package nutrition
 
+type MealType string
+
+const (
+	MealBreakfast MealType = "Breakfast"
+	MealLunch     MealType = "Lunch"
+	MealDinner    MealType = "Dinner"
+)
+
 type Meal struct {
 	ID                 string
 	Calcium            string
@@ -14,7 +22,7 @@ type Meal struct {
 	Name               string
 	FoodID             string
 	Iron               string
-	Meal               string
+	Meal               MealType
 	MonounsaturatedFat string
 	NumberOfUnits      string
 	PolyunsaturatedFat string
