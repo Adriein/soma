@@ -15,6 +15,7 @@ import (
 	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/adriein/soma/app/pkg/integrations"
 	"github.com/adriein/soma/app/pkg/prompts"
+	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/rotisserie/eris"
 )
 
@@ -39,7 +40,7 @@ type Service struct {
 	workoutTool   workout.WorkoutTool
 	aiServ        integrations.AI
 	sessionRepo   SessionRepository
-	bot           integrations.Bot
+	bot           transport.Bot
 	logger        *slog.Logger
 }
 
@@ -49,7 +50,7 @@ func NewService(
 	workoutTool workout.WorkoutTool,
 	aiServ integrations.AI,
 	sessionRepo SessionRepository,
-	bot integrations.Bot,
+	bot transport.Bot,
 	logger *slog.Logger,
 ) *Service {
 	return &Service{
@@ -102,10 +103,10 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 		)
 	}
 
-	startingQuestion := integrations.OutgoingMessage{
+	startingQuestion := transport.TelegramOutgoingMessage{
 		ChatID:    chatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada\\. ¿Cuantos días quieres analizar?", sessionID),
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	session := &Session{
@@ -322,7 +323,7 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		header := fmt.Sprintf("*SomaBot \\#%s*\n\n", session.Slug)
 
 		var chunks []string
-		if len(header)+len(assessment.Content) >= integrations.TelegramMaxMessageCharLength {
+		if len(header)+len(assessment.Content) >= transport.TelegramMaxMessageCharLength {
 			chunks = helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
 		} else {
 			chunks = []string{assessment.Content}
@@ -424,10 +425,10 @@ func (s *Service) getActiveSessionOrNotify(ctx context.Context, chatID int64) (*
 	}
 
 	if errors.Is(err, ErrSessionNotFound) {
-		noSessionMsg := integrations.OutgoingMessage{
+		noSessionMsg := transport.TelegramOutgoingMessage{
 			ChatID:    chatID,
 			Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
-			ParseMode: integrations.TelegramMarkdownV2,
+			ParseMode: transport.TelegramMarkdownV2,
 		}
 
 		if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
@@ -449,10 +450,10 @@ func (s *Service) getActiveSessionOrNotify(ctx context.Context, chatID int64) (*
 		"error", err,
 	)
 
-	errMsg := integrations.OutgoingMessage{
+	errMsg := transport.TelegramOutgoingMessage{
 		ChatID:    chatID,
 		Text:      "*SomaBot*\n\n❌ Error al recuperar la sesión activa\\.",
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 	if sendErr := s.bot.SendMessage(ctx, errMsg); sendErr != nil {
 		s.logger.Error(
@@ -473,10 +474,10 @@ func (s *Service) notifyFailure(ctx context.Context, chatID int64, sessionID, us
 		"error", err,
 	)
 
-	errorFeedback := integrations.OutgoingMessage{
+	errorFeedback := transport.TelegramOutgoingMessage{
 		ChatID:    chatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n%s", sessionID, userText),
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	if sendErr := s.bot.SendMessage(ctx, errorFeedback); sendErr != nil {
@@ -506,10 +507,10 @@ func (s *Service) revertSessionToAwaitingAction(ctx context.Context, session *Se
 }
 
 func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string) error {
-	msg := integrations.OutgoingMessage{
+	msg := transport.TelegramOutgoingMessage{
 		ChatID:    session.ChatID,
 		Text:      text,
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	if err := s.bot.SendMessage(ctx, msg); err != nil {
@@ -533,10 +534,10 @@ func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string
 }
 
 func (s *Service) collectMeals(ctx context.Context, sessionID string, data *AssessmentData) ([]*DiaryEntry, error) {
-	feedback := integrations.OutgoingMessage{
+	feedback := transport.TelegramOutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🍉 Usando Fatsecret tool\\.\\.\\.", sessionID),
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	if err := s.bot.SendMessage(ctx, feedback); err != nil {
@@ -568,10 +569,10 @@ func (s *Service) collectMeals(ctx context.Context, sessionID string, data *Asse
 }
 
 func (s *Service) collectWorkouts(ctx context.Context, sessionID string, data *AssessmentData) ([]*workout.Workout, error) {
-	feedback := integrations.OutgoingMessage{
+	feedback := transport.TelegramOutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🏋️ Usando Hevy tool\\.\\.\\.", sessionID),
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	if err := s.bot.SendMessage(ctx, feedback); err != nil {
@@ -593,10 +594,10 @@ type coordinatorInput struct {
 }
 
 func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *AssessmentData) (*Assessment, error) {
-	feedback := integrations.OutgoingMessage{
+	feedback := transport.TelegramOutgoingMessage{
 		ChatID:    data.Profile.TelegramChatID,
 		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", sessionID),
-		ParseMode: integrations.TelegramMarkdownV2,
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
 	if err := s.bot.SendMessage(ctx, feedback); err != nil {

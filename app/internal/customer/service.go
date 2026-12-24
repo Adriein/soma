@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/adriein/soma/app/pkg/integrations"
+	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/rotisserie/eris"
 )
 
@@ -19,11 +20,11 @@ type CustomerService interface {
 
 type Service struct {
 	nutritionAuth integrations.NutritionAuth
-	bot           integrations.Bot
+	bot           transport.Bot
 	repo          CustomerRepository
 }
 
-func NewService(nutritionAuth integrations.NutritionAuth, bot integrations.Bot, repo CustomerRepository) *Service {
+func NewService(nutritionAuth integrations.NutritionAuth, bot transport.Bot, repo CustomerRepository) *Service {
 	return &Service{
 		nutritionAuth: nutritionAuth,
 		bot:           bot,
@@ -53,10 +54,10 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 		markdown.WriteString(greetings)
 		markdown.WriteString(info)
 
-		payload := integrations.OutgoingMessage{
+		payload := transport.TelegramOutgoingMessage{
 			ChatID:    chatID,
 			Text:      markdown.String(),
-			ParseMode: integrations.TelegramMarkdownV2,
+			ParseMode: transport.TelegramMarkdownV2,
 		}
 
 		if err := s.bot.SendMessage(ctx, payload); err != nil {
@@ -103,14 +104,14 @@ func (s *Service) ConnectNutritionApp(ctx context.Context, chatID int64, custome
 	markdown.WriteString(nextSteps)
 	markdown.WriteString(footer)
 
-	payload := integrations.OutgoingMessage{
+	payload := transport.TelegramOutgoingMessage{
 		ChatID:    chatID,
 		Text:      markdown.String(),
-		ParseMode: integrations.TelegramMarkdownV2,
-		ReplyMarkup: &integrations.InlineKeyboardMarkup{
-			InlineKeyboard: [][]integrations.InlineKeyboardButton{
+		ParseMode: transport.TelegramMarkdownV2,
+		ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
+			InlineKeyboard: [][]transport.InlineKeyboardButton{
 				{
-					{Text: "Authorize", Url: *authURL},
+					{Text: "Authorize", URL: *authURL},
 				},
 			},
 		},

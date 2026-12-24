@@ -9,7 +9,7 @@ import (
 
 	"github.com/adriein/soma/app/internal/coach"
 	"github.com/adriein/soma/app/internal/customer"
-	"github.com/adriein/soma/app/pkg/integrations"
+	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/rotisserie/eris"
 )
 
@@ -22,8 +22,8 @@ const (
 
 type Worker struct {
 	logger       *slog.Logger
-	telegram     integrations.Bot
-	ch           chan integrations.TelegramUpdate
+	telegram     transport.Bot
+	ch           chan transport.TelegramUpdate
 	customerServ customer.CustomerService
 	coachServ    coach.CoachService
 }
@@ -32,9 +32,9 @@ func New(
 	customerServ customer.CustomerService,
 	coachServ coach.CoachService,
 	logger *slog.Logger,
-	telegram integrations.Bot,
+	telegram transport.Bot,
 ) *Worker {
-	ch := make(chan integrations.TelegramUpdate, 20)
+	ch := make(chan transport.TelegramUpdate, 20)
 
 	return &Worker{
 		logger:       logger,
@@ -51,7 +51,7 @@ func (w *Worker) Start(ctx context.Context) {
 	go w.telegram.Poll(ctx, w.ch)
 }
 
-func (w *Worker) Dispatch(ctx context.Context, ch <-chan integrations.TelegramUpdate) {
+func (w *Worker) Dispatch(ctx context.Context, ch <-chan transport.TelegramUpdate) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -68,7 +68,7 @@ func (w *Worker) Dispatch(ctx context.Context, ch <-chan integrations.TelegramUp
 	}
 }
 
-func (w *Worker) handleUpdate(ctx context.Context, update integrations.TelegramUpdate) {
+func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpdate) {
 	w.logger.Debug(fmt.Sprintf("Dispatched update: %+v", update))
 
 	args := strings.Fields(update.Message.Text)
@@ -111,17 +111,17 @@ func (w *Worker) handleUpdate(ctx context.Context, update integrations.TelegramU
 	}
 }
 
-func (w *Worker) handleConnect(ctx context.Context, update integrations.TelegramUpdate) error {
+func (w *Worker) handleConnect(ctx context.Context, update transport.TelegramUpdate) error {
 	return w.customerServ.ConnectNutritionApp(ctx, update.Message.Chat.ID, update.Message.From.FirstName)
 }
 
-func (w *Worker) handleExchangeToken(ctx context.Context, update integrations.TelegramUpdate, args []string) error {
+func (w *Worker) handleExchangeToken(ctx context.Context, update transport.TelegramUpdate, args []string) error {
 	verificator := args[1]
 
 	return w.customerServ.ExchangeToken(ctx, update.Message.Chat.ID, verificator)
 }
 
-func (w *Worker) handleAssessment(ctx context.Context, update integrations.TelegramUpdate, args []string) error {
+func (w *Worker) handleAssessment(ctx context.Context, update transport.TelegramUpdate, args []string) error {
 	if len(args) == 1 {
 		return w.coachServ.StartSession(ctx, update.Message.Chat.ID)
 	}
@@ -129,11 +129,11 @@ func (w *Worker) handleAssessment(ctx context.Context, update integrations.Teleg
 	return nil
 }
 
-func (w *Worker) handleReply(ctx context.Context, update integrations.TelegramUpdate) error {
+func (w *Worker) handleReply(ctx context.Context, update transport.TelegramUpdate) error {
 	return w.coachServ.HandleReply(ctx, update.Message.Chat.ID, update.Message.Text)
 }
 
-func (w *Worker) handleRun(ctx context.Context, update integrations.TelegramUpdate, args []string) error {
+func (w *Worker) handleRun(ctx context.Context, update transport.TelegramUpdate, args []string) error {
 	if len(args) == 1 {
 		return w.coachServ.RunSession(ctx, update.Message.Chat.ID)
 	}

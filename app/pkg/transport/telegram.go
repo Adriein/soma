@@ -1,4 +1,5 @@
-package integrations
+// Package transport
+package transport
 
 import (
 	"bytes"
@@ -15,9 +16,9 @@ import (
 )
 
 const (
-	TelegramApiURL               = "https://api.telegram.org"
-	TelegramApiGetUpdatesMethod  = "getUpdates"
-	TelegramApiSendMessageMethod = "sendMessage"
+	TelegramAPIURL               = "https://api.telegram.org"
+	TelegramAPIGetUpdatesMethod  = "getUpdates"
+	TelegramAPISendMessageMethod = "sendMessage"
 	TelegramMarkdownV2           = "MarkdownV2"
 	TelegramMaxMessageCharLength = 4000
 )
@@ -33,7 +34,7 @@ type TelegramChat struct {
 	Type string `json:"type"`
 }
 
-type IncomingMessage struct {
+type TelegramIncomingMessage struct {
 	ID       int          `json:"message_id"`
 	ThreadID int          `json:"message_thread_id"`
 	From     TelegramUser `json:"from"`
@@ -42,40 +43,40 @@ type IncomingMessage struct {
 	Date     int          `json:"date"`
 }
 type TelegramUpdate struct {
-	ID      int             `json:"update_id"`
-	Message IncomingMessage `json:"message"`
+	ID      int                     `json:"update_id"`
+	Message TelegramIncomingMessage `json:"message"`
 	Err     error
 }
 
-type GetUpdatesPayload struct {
+type getUpdatesPayload struct {
 	Offset  int `json:"offset,omitempty"`
 	Timeout int `json:"timeout,omitempty"`
 }
 
-type GetUpdatesRes struct {
+type getUpdatesRes struct {
 	Ok     bool             `json:"ok"`
 	Result []TelegramUpdate `json:"result"`
 }
 
-type InlineKeyboardMarkup struct {
+type TelegramInlineKeyboardMarkup struct {
 	InlineKeyboard [][]InlineKeyboardButton `json:"inline_keyboard"`
 }
 
 type InlineKeyboardButton struct {
 	Text string `json:"text"`
-	Url  string `json:"url"`
+	URL  string `json:"url"`
 }
 
-type OutgoingMessage struct {
-	ChatID      int64                 `json:"chat_id"`
-	Text        string                `json:"text"`
-	ParseMode   string                `json:"parse_mode"`
-	ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+type TelegramOutgoingMessage struct {
+	ChatID      int64                         `json:"chat_id"`
+	Text        string                        `json:"text"`
+	ParseMode   string                        `json:"parse_mode"`
+	ReplyMarkup *TelegramInlineKeyboardMarkup `json:"reply_markup,omitempty"`
 }
 
 type Bot interface {
 	Poll(ctx context.Context, ch chan<- TelegramUpdate)
-	SendMessage(ctx context.Context, payload OutgoingMessage) error
+	SendMessage(ctx context.Context, payload TelegramOutgoingMessage) error
 }
 
 type TelegramBot struct {
@@ -84,7 +85,7 @@ type TelegramBot struct {
 
 func NewTelegramBot() *TelegramBot {
 	token := os.Getenv(constants.TelegramBotApiToken)
-	url := fmt.Sprintf("%s/bot%s", TelegramApiURL, token)
+	url := fmt.Sprintf("%s/bot%s", TelegramAPIURL, token)
 
 	return &TelegramBot{
 		url: url,
@@ -106,23 +107,21 @@ func (b *TelegramBot) Poll(ctx context.Context, ch chan<- TelegramUpdate) {
 			return
 		}
 
-		payload := GetUpdatesPayload{
+		payload := getUpdatesPayload{
 			Timeout: 30,
 			Offset:  messageOffset,
 		}
 
 		body, err := json.Marshal(payload)
-
 		if err != nil {
 			b.notify(ctx, ch, TelegramUpdate{Err: eris.Wrap(err, "Failed encoding payload")})
 			time.Sleep(time.Second * 2)
 			continue
 		}
 
-		url := fmt.Sprintf("%s/%s", b.url, TelegramApiGetUpdatesMethod)
+		url := fmt.Sprintf("%s/%s", b.url, TelegramAPIGetUpdatesMethod)
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-
 		if err != nil {
 			b.notify(ctx, ch, TelegramUpdate{Err: eris.Wrap(err, "Failed creating the request")})
 			time.Sleep(time.Second * 2)
@@ -132,7 +131,6 @@ func (b *TelegramBot) Poll(ctx context.Context, ch chan<- TelegramUpdate) {
 		req.Header.Set("Content-Type", "application/json")
 
 		res, err := http.DefaultClient.Do(req)
-
 		if err != nil {
 			b.notify(ctx, ch, TelegramUpdate{Err: eris.Wrap(err, "Failed doing the request")})
 			time.Sleep(time.Second * 2)
@@ -146,7 +144,7 @@ func (b *TelegramBot) Poll(ctx context.Context, ch chan<- TelegramUpdate) {
 			return
 		}
 
-		var response GetUpdatesRes
+		var response getUpdatesRes
 		err = json.NewDecoder(res.Body).Decode(&response)
 		res.Body.Close()
 
@@ -164,17 +162,15 @@ func (b *TelegramBot) Poll(ctx context.Context, ch chan<- TelegramUpdate) {
 	}
 }
 
-func (b *TelegramBot) SendMessage(ctx context.Context, payload OutgoingMessage) error {
+func (b *TelegramBot) SendMessage(ctx context.Context, payload TelegramOutgoingMessage) error {
 	body, err := json.Marshal(payload)
-
 	if err != nil {
 		return eris.Wrap(err, "Error marshalling payload")
 	}
 
-	url := fmt.Sprintf("%s/%s", b.url, TelegramApiSendMessageMethod)
+	url := fmt.Sprintf("%s/%s", b.url, TelegramAPISendMessageMethod)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-
 	if err != nil {
 		return eris.Wrap(err, "Error creating the request")
 	}
@@ -182,7 +178,6 @@ func (b *TelegramBot) SendMessage(ctx context.Context, payload OutgoingMessage) 
 	req.Header.Set("Content-Type", "application/json")
 
 	res, err := http.DefaultClient.Do(req)
-
 	if err != nil {
 		return eris.Wrap(err, "Error doing the request")
 	}

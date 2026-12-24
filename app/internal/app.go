@@ -18,6 +18,7 @@ import (
 	"github.com/adriein/soma/app/pkg/helper"
 	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/adriein/soma/app/pkg/integrations"
+	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/joho/godotenv"
 )
 
@@ -101,7 +102,7 @@ func initLogger(env string) *slog.Logger {
 }
 
 func initModules(db *sql.DB, logger *slog.Logger) *Modules {
-	telegram := integrations.NewTelegramBot()
+	telegram := transport.NewTelegramBot()
 	fsAPI := integrations.NewFatSecret()
 	aiAPI := integrations.NewGemini(logger)
 
