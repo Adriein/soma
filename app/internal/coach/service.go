@@ -32,6 +32,7 @@ type CoachService interface {
 	HandleReply(ctx context.Context, chatID int64, input string) error
 	RunSession(ctx context.Context, chatID int64) error
 	CancelSession(ctx context.Context, chatID int64) error
+	AutoMealRegistration(ctx context.Context, chatID int64) error
 }
 
 type Service struct {
@@ -394,6 +395,10 @@ func (s *Service) CancelSession(ctx context.Context, chatID int64) error {
 	})
 
 	return s.cancelSession(ctx, session)
+}
+
+func (s *Service) AutoMealRegistration(ctx context.Context, chatID int64) error {
+	return nil
 }
 
 func (s *Service) cancelSession(ctx context.Context, session *Session) error {

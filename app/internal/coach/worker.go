@@ -2,7 +2,9 @@ package coach
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
@@ -109,29 +111,59 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 			continue
 		}
 
+		var foodNames []string
 		for _, meal := range meals {
 			if meal.Meal != mealType {
 				continue
 			}
-			payload := transport.TelegramOutgoingMessage{
-				ChatID: cust.TelegramChatID,
-				Text:   "¿Has comido esta comida ahora?",
-				ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
-					InlineKeyboard: [][]transport.InlineKeyboardButton{{
-						{Text: "Sí", CallbackData: "meal_eaten:yes"},
-						{Text: "No", CallbackData: "meal_eaten:no"},
-					}},
-				},
-			}
-
-			if err := w.telegram.SendMessage(ctx, payload); err != nil {
-				w.logger.Error("Scheduled coach worker failed to send meal prompt",
-					"chat_id", cust.TelegramChatID,
-					"meal_type", mealType,
-					"error", err,
-				)
-				continue
-			}
+			foodNames = append(foodNames, meal.Name)
 		}
+
+		if len(foodNames) == 0 {
+			continue
+		}
+
+		payload := transport.TelegramOutgoingMessage{
+			ChatID: cust.TelegramChatID,
+			Text:   buildMealPromptText(mealType, foodNames),
+			ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
+				InlineKeyboard: [][]transport.InlineKeyboardButton{{
+					{Text: "Sí", CallbackData: "meal_eaten:yes"},
+					{Text: "No", CallbackData: "meal_eaten:no"},
+				}},
+			},
+		}
+
+		if err := w.telegram.SendMessage(ctx, payload); err != nil {
+			w.logger.Error("Scheduled coach worker failed to send meal prompt",
+				"chat_id", cust.TelegramChatID,
+				"meal_type", mealType,
+				"error", err,
+			)
+		}
+	}
+}
+
+func buildMealPromptText(mealType nutrition.MealType, foodNames []string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "¿Has comido esta comida ahora? (%s)\n", mealTypeLabel(mealType))
+	for _, name := range foodNames {
+		fmt.Fprintf(&b, "• %s\n", name)
+	}
+
+	return strings.TrimSpace(b.String())
+}
+
+func mealTypeLabel(mealType nutrition.MealType) string {
+	switch mealType {
+	case nutrition.MealBreakfast:
+		return "Desayuno"
+	case nutrition.MealLunch:
+		return "Comida"
+	case nutrition.MealDinner:
+		return "Cena"
+	default:
+		return string(mealType)
 	}
 }

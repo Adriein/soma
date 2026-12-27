@@ -18,6 +18,9 @@ const (
 	AuthWorkerCommand          = "/auth"
 	AssessmentWorkerCommand    = "/assessment"
 	RunAssessmentWorkerCommand = "/run"
+
+	MealEatenYesCallback = "meal_eaten:yes"
+	MealEatenNoCallback  = "meal_eaten:no"
 )
 
 type Worker struct {
@@ -72,7 +75,9 @@ func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpda
 	w.logger.Debug(fmt.Sprintf("Dispatched update: %+v", update))
 
 	if update.CallbackQuery != nil {
-		w.handleCallback(ctx, update.CallbackQuery)
+		if err := w.handleCallback(ctx, update.CallbackQuery); err != nil {
+			w.logger.Error(eris.ToString(err, true))
+		}
 		return
 	}
 
@@ -116,8 +121,22 @@ func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpda
 	}
 }
 
-func (w *Worker) handleCallback(ctx context.Context, callback *transport.TelegramCallbackQuery) {
-	// TODO: Handle callback.Data after the intended behavior is defined.
+func (w *Worker) handleCallback(ctx context.Context, callback *transport.TelegramCallbackQuery) error {
+	chatID := callback.Message.Chat.ID
+	if chatID == 0 {
+		return eris.New("callback query missing chat ID")
+	}
+
+	switch callback.Data {
+	case MealEatenYesCallback:
+		return w.coachServ.AutoMealRegistration(ctx, chatID)
+	case MealEatenNoCallback:
+		w.logger.Debug("User did not eat the meal", "chat_id", chatID)
+		return nil
+	default:
+		w.logger.Warn("Unknown callback data", "data", callback.Data, "chat_id", chatID)
+		return nil
+	}
 }
 
 func (w *Worker) handleConnect(ctx context.Context, update transport.TelegramUpdate) error {
