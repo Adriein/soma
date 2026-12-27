@@ -21,6 +21,7 @@ import (
 
 	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/pkg/constants"
+	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/rotisserie/eris"
 )
 
@@ -125,7 +126,6 @@ func (fs *FatSecret) makeRequestAuth(method string, requestURL string, extraPara
 	}
 
 	req, err := fs.buildRequest(method, requestURL, form)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to build the request")
 	}
@@ -133,14 +133,12 @@ func (fs *FatSecret) makeRequestAuth(method string, requestURL string, extraPara
 	client := &http.Client{}
 
 	resp, err := client.Do(req)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to execute HTTP request")
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to read response body")
 	}
@@ -154,13 +152,11 @@ func (fs *FatSecret) GetToken() (*OAuth, error) {
 	}
 
 	body, err := fs.makeRequestAuth(http.MethodGet, GetRequestTokenURL, params, "")
-
 	if err != nil {
 		return nil, err
 	}
 
 	values, err := url.ParseQuery(string(body))
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to parse query string")
 	}
@@ -187,13 +183,11 @@ func (fs *FatSecret) VerifyToken(oauth *OAuth) (*OAuth, error) {
 	}
 
 	body, err := fs.makeRequestAuth(http.MethodGet, GetAccessTokenURL, params, oauth.OAuthTokenSecret)
-
 	if err != nil {
 		return nil, err
 	}
 
 	values, err := url.ParseQuery(string(body))
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to parse query string")
 	}
@@ -226,6 +220,35 @@ func (fs *FatSecret) GetMeals(ctx context.Context, creds nutrition.Credentials, 
 	}
 
 	return meals, nil
+}
+
+func (fs *FatSecret) CopyMealFromDate(ctx context.Context, creds nutrition.Credentials, date time.Time) error {
+	unixTimestamp := date.Unix()
+
+	const secondsInDay = 24 * 60 * 60
+	targetDateInDaysSince1970 := unixTimestamp / secondsInDay
+
+	nowInUnixTimestamp := clock.Now().Unix()
+	destinationDateInDaysSince1970 := nowInUnixTimestamp / secondsInDay
+
+	oauth := &OAuth{
+		OAuthToken:       creds.Token,
+		OAuthTokenSecret: creds.Secret,
+	}
+
+	params := map[string]string{
+		"oauth_token": oauth.OAuthToken,
+		"from_date":   strconv.FormatInt(targetDateInDaysSince1970, 10),
+		"to_date":     strconv.FormatInt(destinationDateInDaysSince1970, 10),
+		"format":      "json",
+	}
+
+	_, err := fs.makeRequestAuth(http.MethodPost, "https://platform.fatsecret.com/rest/food-entries/copy/v1", params, oauth.OAuthTokenSecret)
+	if err != nil {
+		return eris.Wrap(err, "Error makeing the request")
+	}
+
+	return nil
 }
 
 func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {
@@ -270,14 +293,12 @@ func (fs *FatSecret) GetDiaryEntries(oauth *OAuth, from time.Time) (*FsDiaryEntr
 	}
 
 	body, err := fs.makeRequestAuth(http.MethodGet, "https://platform.fatsecret.com/rest/food-entries/v2", params, oauth.OAuthTokenSecret)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Error makeing the request")
 	}
 
 	var diaryEntry FsDiaryEntry
 	err = json.Unmarshal(body, &diaryEntry)
-
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to parse response body into JSON")
 	}
@@ -335,7 +356,6 @@ func (fs *FatSecret) buildSigningKey(tokenSecret string) string {
 func (fs *FatSecret) buildRequest(method string, requestURL string, form url.Values) (*http.Request, error) {
 	if method == http.MethodGet {
 		req, err := http.NewRequest(http.MethodGet, requestURL+"?"+form.Encode(), nil)
-
 		if err != nil {
 			return nil, eris.Wrap(err, "Failed to create HTTP request")
 		}

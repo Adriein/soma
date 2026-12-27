@@ -128,8 +128,8 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 			Text:   buildMealPromptText(mealType, foodNames),
 			ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
 				InlineKeyboard: [][]transport.InlineKeyboardButton{{
-					{Text: "Sí", CallbackData: "meal_eaten:yes"},
-					{Text: "No", CallbackData: "meal_eaten:no"},
+					{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s", lastWeek.Format(time.RFC3339))},
+					{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s", lastWeek.Format(time.RFC3339))},
 				}},
 			},
 		}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
 	"github.com/adriein/soma/app/internal/nutrition"
@@ -32,7 +33,7 @@ type CoachService interface {
 	HandleReply(ctx context.Context, chatID int64, input string) error
 	RunSession(ctx context.Context, chatID int64) error
 	CancelSession(ctx context.Context, chatID int64) error
-	AutoMealRegistration(ctx context.Context, chatID int64) error
+	AutoMealRegistration(ctx context.Context, chatID int64, date time.Time) error
 }
 
 type Service struct {
@@ -397,7 +398,36 @@ func (s *Service) CancelSession(ctx context.Context, chatID int64) error {
 	return s.cancelSession(ctx, session)
 }
 
-func (s *Service) AutoMealRegistration(ctx context.Context, chatID int64) error {
+func (s *Service) AutoMealRegistration(ctx context.Context, chatID int64, date time.Time) error {
+	customer, err := s.customerServ.GetCustomer(ctx, chatID)
+	if err != nil {
+		return eris.Wrap(err, "Fetch customer")
+	}
+
+	creds := nutrition.Credentials{
+		Token:    customer.Token,
+		Secret:   customer.TokenSecret,
+		Verifier: customer.TokenVerifier,
+	}
+
+	if err := s.nutritionTool.CopyMealFromDate(ctx, creds, date); err != nil {
+		errMsg := transport.TelegramOutgoingMessage{
+			ChatID:    chatID,
+			Text:      "*SomaBot*\n\n❌ Error al copiar la comida\\. No se ha podido registrar automáticamente\\.",
+			ParseMode: transport.TelegramMarkdownV2,
+		}
+
+		if sendErr := s.bot.SendMessage(ctx, errMsg); sendErr != nil {
+			s.logger.Error(
+				"Failed to send error feedback message",
+				"chat_id", chatID,
+				"error", sendErr,
+			)
+		}
+
+		return eris.Wrap(err, "Copy meal from date")
+	}
+
 	return nil
 }
 

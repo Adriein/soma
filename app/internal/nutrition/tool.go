@@ -16,11 +16,13 @@ type Credentials struct {
 
 type Provider interface {
 	GetMeals(ctx context.Context, creds Credentials, from time.Time) ([]*Meal, error)
+	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
 }
 
 type NutritionTool interface {
 	GetDays(ctx context.Context, creds Credentials, days int) ([]*Meal, error)
 	GetDay(ctx context.Context, creds Credentials, date time.Time) ([]*Meal, error)
+	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
 }
 
 type Tool struct {
@@ -53,4 +55,12 @@ func (t *Tool) GetDay(ctx context.Context, creds Credentials, date time.Time) ([
 	}
 
 	return meals, nil
+}
+
+func (t *Tool) CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error {
+	if err := t.provider.CopyMealFromDate(ctx, creds, date); err != nil {
+		return eris.Wrap(err, "copying meals between dates")
+	}
+
+	return nil
 }

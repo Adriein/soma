@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/adriein/soma/app/internal/coach"
 	"github.com/adriein/soma/app/internal/customer"
@@ -19,8 +20,9 @@ const (
 	AssessmentWorkerCommand    = "/assessment"
 	RunAssessmentWorkerCommand = "/run"
 
-	MealEatenYesCallback = "meal_eaten:yes"
-	MealEatenNoCallback  = "meal_eaten:no"
+	MealEatenCallbackPrefix = "meal_eaten"
+	MealEatenYesAction      = "yes"
+	MealEatenNoAction       = "no"
 )
 
 type Worker struct {
@@ -127,14 +129,29 @@ func (w *Worker) handleCallback(ctx context.Context, callback *transport.Telegra
 		return eris.New("callback query missing chat ID")
 	}
 
-	switch callback.Data {
-	case MealEatenYesCallback:
-		return w.coachServ.AutoMealRegistration(ctx, chatID)
-	case MealEatenNoCallback:
+	parts := strings.SplitN(callback.Data, ":", 3)
+	if len(parts) < 2 || parts[0] != MealEatenCallbackPrefix {
+		w.logger.Warn("Unknown callback data", "data", callback.Data, "chat_id", chatID)
+		return nil
+	}
+
+	switch parts[1] {
+	case MealEatenYesAction:
+		if len(parts) < 3 || parts[2] == "" {
+			return eris.New("callback query missing meal date")
+		}
+
+		mealDate, err := time.Parse(time.RFC3339, parts[2])
+		if err != nil {
+			return eris.Wrap(err, "parse meal date from callback data")
+		}
+
+		return w.coachServ.AutoMealRegistration(ctx, chatID, mealDate)
+	case MealEatenNoAction:
 		w.logger.Debug("User did not eat the meal", "chat_id", chatID)
 		return nil
 	default:
-		w.logger.Warn("Unknown callback data", "data", callback.Data, "chat_id", chatID)
+		w.logger.Warn("Unknown meal_eaten callback action", "action", parts[1], "chat_id", chatID)
 		return nil
 	}
 }
