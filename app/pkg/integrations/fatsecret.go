@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net/http"
@@ -80,6 +82,58 @@ type FsDiaryEntry struct {
 	} `json:"food_entries"`
 }
 
+type FatSecretList[T any] []T
+
+func (l *FatSecretList[T]) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+
+	if trimmed[0] == '[' {
+		var items []T
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return err
+		}
+		*l = items
+		return nil
+	}
+
+	var item T
+	if err := json.Unmarshal(trimmed, &item); err != nil {
+		return err
+	}
+	*l = []T{item}
+	return nil
+}
+
+type SavedMeal struct {
+	ID          string `json:"saved_meal_id"`
+	Name        string `json:"saved_meal_name"`
+	Description string `json:"saved_meal_description"`
+	Meals       string `json:"meals"`
+}
+
+type FsSavedMealsResponse struct {
+	SavedMeals struct {
+		Meals FatSecretList[SavedMeal] `json:"saved_meal"`
+	} `json:"saved_meals"`
+}
+
+type SavedMealItem struct {
+	ID            string `json:"saved_meal_item"`
+	FoodID        string `json:"food_id"`
+	Name          string `json:"saved_meal_item_name"`
+	ServingID     string `json:"serving_id"`
+	NumberOfUnits string `json:"number_of_units"`
+}
+
+type FsSavedMealItemsResponse struct {
+	SavedMealItems struct {
+		Items FatSecretList[SavedMealItem] `json:"saved_meal_item"`
+	} `json:"saved_meal_items"`
+}
+
 type FatSecret struct{}
 
 func NewFatSecret() *FatSecret {
@@ -136,7 +190,12 @@ func (fs *FatSecret) makeRequestAuth(method string, requestURL string, extraPara
 	if err != nil {
 		return nil, eris.Wrap(err, "Failed to execute HTTP request")
 	}
-	defer resp.Body.Close()
+
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Warn("failed to close response body", "err", err)
+		}
+	}()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -202,7 +261,7 @@ func (fs *FatSecret) VerifyToken(oauth *OAuth) (*OAuth, error) {
 	}, nil
 }
 
-func (fs *FatSecret) GetMeals(ctx context.Context, creds nutrition.Credentials, from time.Time) ([]*nutrition.Meal, error) {
+func (fs *FatSecret) GetDiaryMeals(ctx context.Context, creds nutrition.Credentials, from time.Time) ([]*nutrition.Meal, error) {
 	oauth := &OAuth{
 		OAuthToken:       creds.Token,
 		OAuthTokenSecret: creds.Secret,
@@ -249,6 +308,66 @@ func (fs *FatSecret) CopyMealFromDate(ctx context.Context, creds nutrition.Crede
 	}
 
 	return nil
+}
+
+func (fs *FatSecret) GetSavedMeals(ctx context.Context, creds nutrition.Credentials, from time.Time) ([]*nutrition.Meal, error) {
+	params := map[string]string{
+		"oauth_token": creds.Token,
+		"format":      "json",
+	}
+
+	body, err := fs.makeRequestAuth(http.MethodGet, "https://platform.fatsecret.com/rest/saved-meals/v1", params, creds.Secret)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error making the request")
+	}
+
+	var res FsSavedMealsResponse
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, eris.Wrap(err, "Failed to parse response body into JSON")
+	}
+
+	meals := make([]*nutrition.Meal, len(res.SavedMeals.Meals))
+	for idx, sm := range res.SavedMeals.Meals {
+		meals[idx] = &nutrition.Meal{
+			ID:          sm.ID,
+			Name:        sm.Name,
+			Description: sm.Description,
+			Meal:        nutrition.MealType(sm.Meals),
+		}
+	}
+
+	return meals, nil
+}
+
+func (fs *FatSecret) GetFoodInSavedMeal(ctx context.Context, creds nutrition.Credentials, mealID int) ([]*nutrition.Meal, error) {
+	params := map[string]string{
+		"oauth_token":   creds.Token,
+		"saved_meal_id": strconv.Itoa(mealID),
+		"format":        "json",
+	}
+
+	body, err := fs.makeRequestAuth(http.MethodGet, "https://platform.fatsecret.com/rest/saved-meals/item/v2", params, creds.Secret)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error making the request")
+	}
+
+	var res FsSavedMealItemsResponse
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, eris.Wrap(err, "Failed to parse response body into JSON")
+	}
+
+	meals := make([]*nutrition.Meal, len(res.SavedMealItems.Items))
+	for idx, item := range res.SavedMealItems.Items {
+		meals[idx] = &nutrition.Meal{
+			ID:            item.ID,
+			FoodID:        item.FoodID,
+			Name:          item.Name,
+			ServingID:     item.ServingID,
+			NumberOfUnits: item.NumberOfUnits,
+		}
+	}
+
+	return meals, nil
 }
 
 func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {

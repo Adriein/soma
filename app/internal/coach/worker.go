@@ -101,7 +101,7 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 
 		lastWeek := clock.Now().AddDate(0, 0, -7)
 
-		meals, err := w.nutritionTool.GetDay(ctx, creds, lastWeek)
+		meals, err := w.nutritionTool.GetMealsOnDate(ctx, creds, lastWeek)
 		if err != nil {
 			w.logger.Error("Scheduled coach worker failed to fetch customer meals",
 				"chat_id", cust.TelegramChatID,
