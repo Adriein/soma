@@ -310,7 +310,7 @@ func (fs *FatSecret) CopyMealFromDate(ctx context.Context, creds nutrition.Crede
 	return nil
 }
 
-func (fs *FatSecret) GetSavedMeals(ctx context.Context, creds nutrition.Credentials, from time.Time) ([]*nutrition.Meal, error) {
+func (fs *FatSecret) GetSavedMeals(ctx context.Context, creds nutrition.Credentials) ([]*nutrition.Meal, error) {
 	params := map[string]string{
 		"oauth_token": creds.Token,
 		"format":      "json",

@@ -2,6 +2,7 @@ package nutrition
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/adriein/soma/app/pkg/helper/clock"
@@ -16,7 +17,7 @@ type Credentials struct {
 
 type Provider interface {
 	GetDiaryMeals(ctx context.Context, creds Credentials, from time.Time) ([]*Meal, error)
-	GetSavedMeals(ctx context.Context, creds Credentials, from time.Time) ([]*Meal, error)
+	GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error)
 	GetFoodInSavedMeal(ctx context.Context, creds Credentials, mealID int) ([]*Meal, error)
 	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
 }
@@ -24,7 +25,7 @@ type Provider interface {
 type NutritionTool interface {
 	GetMealsFromDaysAgo(ctx context.Context, creds Credentials, days int) ([]*Meal, error)
 	GetMealsOnDate(ctx context.Context, creds Credentials, date time.Time) ([]*Meal, error)
-	GetSavedMeals(ctx context.Context, creds Credentials, from time.Time) ([]*Meal, error)
+	GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error)
 	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
 }
 
@@ -60,8 +61,33 @@ func (t *Tool) GetMealsOnDate(ctx context.Context, creds Credentials, date time.
 	return meals, nil
 }
 
-func (t *Tool) GetSavedMeals(ctx context.Context, creds Credentials, from time.Time) ([]*Meal, error) {
-	return nil, nil
+func (t *Tool) GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error) {
+	savedMeals, err := t.provider.GetSavedMeals(ctx, creds)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error fetching saved meals")
+	}
+
+	var meals []*Meal
+	for _, savedMeal := range savedMeals {
+		mealID, err := strconv.Atoi(savedMeal.ID)
+		if err != nil {
+			return nil, eris.Wrapf(err, "Invalid saved meal ID %q", savedMeal.ID)
+		}
+
+		foods, err := t.provider.GetFoodInSavedMeal(ctx, creds, mealID)
+		if err != nil {
+			return nil, eris.Wrapf(err, "Error fetching foods in saved meal %d", mealID)
+		}
+
+		for _, food := range foods {
+			if food.Meal == "" {
+				food.Meal = savedMeal.Meal
+			}
+			meals = append(meals, food)
+		}
+	}
+
+	return meals, nil
 }
 
 func (t *Tool) CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error {
