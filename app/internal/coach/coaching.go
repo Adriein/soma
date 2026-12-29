@@ -1,0 +1,382 @@
+package coach
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/adriein/soma/app/internal/customer"
+	"github.com/adriein/soma/app/internal/nutrition"
+	"github.com/adriein/soma/app/internal/workout"
+	"github.com/adriein/soma/app/pkg/helper"
+	"github.com/adriein/soma/app/pkg/helper/clock"
+	"github.com/adriein/soma/app/pkg/integrations"
+	"github.com/adriein/soma/app/pkg/prompts"
+	"github.com/adriein/soma/app/pkg/transport"
+	"github.com/rotisserie/eris"
+)
+
+func (s *Service) StartSession(ctx context.Context, chatID int64) error {
+	sessionID := helper.TinyUuid()
+
+	ctx = context.WithValue(ctx, CtxSessionID, sessionID)
+
+	canStart, err := s.ensureNoActiveSession(ctx, chatID)
+	if err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al iniciar la sesión\\.",
+			"Failed to check active coach session",
+			err,
+		)
+	}
+	if !canStart {
+		return nil
+	}
+
+	if _, err := s.customerServ.GetCustomer(ctx, chatID); err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al iniciar la sesión\\.",
+			"Failed to fetch customer",
+			eris.Wrap(err, "Fetch customer"),
+		)
+	}
+
+	startingQuestion := transport.TelegramOutgoingMessage{
+		ChatID:    chatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n📅 Sesión iniciada\\. ¿Cuantos días quieres analizar?", sessionID),
+		ParseMode: transport.TelegramMarkdownV2,
+	}
+
+	session := &Session{
+		Slug:   sessionID,
+		ChatID: chatID,
+		State:  StateAwaitingDays,
+		Transcript: []Turn{
+			{
+				Role:      RoleUser,
+				Text:      "/assessment",
+				Timestamp: clock.Timestamp(),
+			},
+			{
+				Role:      RoleBot,
+				Text:      startingQuestion.Text,
+				Timestamp: clock.Timestamp(),
+			},
+		},
+	}
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al guardar la sesión\\.",
+			"Failed to save coach session",
+			eris.Wrap(err, "Save coach session"),
+		)
+	}
+
+	if err := s.bot.SendMessage(ctx, startingQuestion); err != nil {
+		s.logger.Error(
+			"Failed to send starting question",
+			"session_id", sessionID,
+			"chat_id", chatID,
+			"error", err,
+		)
+
+		return eris.Wrap(err, "Send starting question")
+	}
+
+	return nil
+}
+
+func (s *Service) RunSession(ctx context.Context, chatID int64) error {
+	session, err := s.getActiveSessionOrNotify(ctx, chatID)
+	if err != nil || session == nil {
+		return err
+	}
+
+	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
+
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleUser,
+		Text:      "/run",
+		Timestamp: clock.Timestamp(),
+	})
+
+	switch session.State {
+	case StateRunning:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⏳ El análisis ya está en curso\\. Espera a que termine\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+	case StateAwaitingAction:
+		cust, err := s.customerServ.GetCustomer(ctx, chatID)
+		if err != nil {
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error obteniendo el perfil\\.",
+				"Failed to fetch customer",
+				eris.Wrap(err, "Fetch customer"),
+			)
+		}
+
+		session.State = StateRunning
+
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n🔍 Iniciando el análisis\\.\\.\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+
+		if err := s.sessionRepo.Save(ctx, session); err != nil {
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al iniciar el análisis\\.",
+				"Failed to save running coach session",
+				eris.Wrap(err, "Save running coach session"),
+			)
+		}
+
+		data := AssessmentData{
+			Days:    session.EvalDays,
+			Profile: cust,
+			Plan:    strings.TrimSpace(prompts.InitialPlan),
+		}
+
+		meals, err := s.collectMeals(ctx, session.Slug, &data)
+		if err != nil {
+			s.revertSessionToAwaitingAction(ctx, session)
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al obtener las comidas de FatSecret\\. Inténtalo de nuevo más tarde\\.",
+				"Failed to collect meals",
+				err,
+			)
+		}
+
+		data.Diet = meals
+
+		workouts, err := s.collectWorkouts(ctx, session.Slug, &data)
+		if err != nil {
+			s.revertSessionToAwaitingAction(ctx, session)
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				"❌ Error al obtener los entrenamientos de Hevy\\. Inténtalo de nuevo más tarde\\.",
+				"Failed to collect workouts",
+				err,
+			)
+		}
+
+		data.Workouts = workouts
+
+		assessment, err := s.aiAssessment(ctx, session.Slug, &data)
+		if err != nil {
+			s.revertSessionToAwaitingAction(ctx, session)
+
+			userMsg := "❌ Error al generar el análisis con la IA\\. Inténtalo de nuevo más tarde\\."
+			if errors.Is(err, integrations.ErrAISpikeDemand) {
+				userMsg = "⏳ Modelo no disponible, por favor inténtalo luego\\."
+			}
+
+			return s.notifyFailure(
+				ctx,
+				chatID,
+				session.Slug,
+				userMsg,
+				"Failed to run AI assessment",
+				err,
+			)
+		}
+
+		header := fmt.Sprintf("*SomaBot \\#%s*\n\n", session.Slug)
+
+		var chunks []string
+		if len(header)+len(assessment.Content) >= transport.TelegramMaxMessageCharLength {
+			chunks = helper.SplitMessage(assessment.Content, AssessmentChunkMaxCharLength)
+		} else {
+			chunks = []string{assessment.Content}
+		}
+
+		for _, chunk := range chunks {
+			text := header + chunk
+
+			if err := helper.ValidateMarkdownV2(text); err != nil {
+				s.revertSessionToAwaitingAction(ctx, session)
+				return s.notifyFailure(
+					ctx,
+					chatID,
+					session.Slug,
+					"❌ Error al formatear la respuesta del análisis\\.",
+					"Failed to validate assessment markdown",
+					eris.Wrap(err, "Validate markdown"),
+				)
+			}
+
+			if err := s.sendBotTurn(ctx, session, text); err != nil {
+				s.revertSessionToAwaitingAction(ctx, session)
+				return s.notifyFailure(
+					ctx,
+					chatID,
+					session.Slug,
+					"❌ Error al enviar el análisis\\.",
+					"Failed to send assessment chunk",
+					err,
+				)
+			}
+		}
+
+		session.State = StateCompleted
+	default:
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⚠️ Estado de la sesión inconsistente\\.", session.Slug)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+	}
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			session.Slug,
+			"❌ Error al guardar la sesión\\.",
+			"Failed to save coach session",
+			eris.Wrap(err, "Save coach session"),
+		)
+	}
+
+	return nil
+}
+
+func (s *Service) revertSessionToAwaitingAction(ctx context.Context, session *Session) {
+	session.State = StateAwaitingAction
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		s.logger.Error(
+			"Failed to revert session state",
+			"session_id", session.Slug,
+			"chat_id", session.ChatID,
+			"error", err,
+		)
+	}
+}
+
+func (s *Service) collectMeals(ctx context.Context, sessionID string, data *AssessmentData) ([]*DiaryEntry, error) {
+	feedback := transport.TelegramOutgoingMessage{
+		ChatID:    data.Profile.TelegramChatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🍉 Usando Fatsecret tool\\.\\.\\.", sessionID),
+		ParseMode: transport.TelegramMarkdownV2,
+	}
+
+	if err := s.bot.SendMessage(ctx, feedback); err != nil {
+		return nil, eris.Wrap(err, "Error sending feedback message")
+	}
+
+	now := clock.Now()
+	creds := nutrition.Credentials{
+		Token:    data.Profile.Token,
+		Secret:   data.Profile.TokenSecret,
+		Verifier: data.Profile.TokenVerifier,
+	}
+
+	results := make([]*DiaryEntry, 0, data.Days)
+
+	for day := data.Days - 1; day >= 0; day-- {
+		meals, err := s.nutritionTool.GetMealsFromDaysAgo(ctx, creds, day)
+		if err != nil {
+			return nil, eris.Wrapf(err, "Error fetching meals in day: %d", day)
+		}
+
+		results = append(results, &DiaryEntry{
+			Date:  now.AddDate(0, 0, -day),
+			Meals: meals,
+		})
+	}
+
+	return results, nil
+}
+
+func (s *Service) collectWorkouts(ctx context.Context, sessionID string, data *AssessmentData) ([]*workout.Workout, error) {
+	feedback := transport.TelegramOutgoingMessage{
+		ChatID:    data.Profile.TelegramChatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🏋️ Usando Hevy tool\\.\\.\\.", sessionID),
+		ParseMode: transport.TelegramMarkdownV2,
+	}
+
+	if err := s.bot.SendMessage(ctx, feedback); err != nil {
+		return nil, eris.Wrap(err, "Error sending feedback message")
+	}
+
+	workouts, err := s.workoutTool.Get(ctx, data.Days)
+	if err != nil {
+		return nil, eris.Wrap(err, "Error using hevy tool")
+	}
+
+	return workouts, nil
+}
+
+type coordinatorInput struct {
+	Profile   *customer.Customer
+	Nutrition *integrations.AgentReport
+	Training  *integrations.AgentReport
+}
+
+func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *AssessmentData) (*Assessment, error) {
+	feedback := transport.TelegramOutgoingMessage{
+		ChatID:    data.Profile.TelegramChatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n🤖 Estableciendo conexión con la IA\\.\\.\\.", sessionID),
+		ParseMode: transport.TelegramMarkdownV2,
+	}
+
+	if err := s.bot.SendMessage(ctx, feedback); err != nil {
+		return nil, eris.Wrap(err, "Error sending feedback message")
+	}
+
+	nutritionReport, err := s.runAgent(ctx, prompts.AgentNutrition, data)
+	if err != nil {
+		return nil, eris.Wrap(err, "Nutrition agent failed")
+	}
+
+	trainingReport, err := s.runAgent(ctx, prompts.AgentTraining, data)
+	if err != nil {
+		return nil, eris.Wrap(err, "Training agent failed")
+	}
+
+	coordinatorReport, err := s.runAgent(ctx, prompts.AgentCoordinator, &coordinatorInput{
+		Profile:   data.Profile,
+		Nutrition: nutritionReport,
+		Training:  trainingReport,
+	})
+	if err != nil {
+		return nil, eris.Wrap(err, "Coordinator agent failed")
+	}
+
+	return &Assessment{Content: formatAgentReport("🧠 Evaluación Integral", coordinatorReport)}, nil
+}
+
+func (s *Service) runAgent(ctx context.Context, agent prompts.Agent, data any) (*integrations.AgentReport, error) {
+	systemPrompt, userPrompt, err := prompts.Render(agent, data)
+	if err != nil {
+		return nil, eris.Wrapf(err, "Error rendering prompt templates for agent %s", agent)
+	}
+
+	report, err := s.aiServ.Ask(ctx, systemPrompt, userPrompt)
+	if err != nil {
+		return nil, eris.Wrapf(err, "Assessment error calling AI for agent %s", agent)
+	}
+
+	return report, nil
+}

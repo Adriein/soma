@@ -2,11 +2,14 @@
 package coach
 
 import (
+	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
 	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/internal/workout"
+	"github.com/rotisserie/eris"
 )
 
 type State string
@@ -47,6 +50,29 @@ type Session struct {
 	Transcript []Turn    `json:"transcript"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+func (s *Session) IsMealRegistration() bool {
+	return s.State == StateAwaitingMealDescription ||
+		s.State == StateAwaitingMealConfirmation ||
+		s.State == StateRegisteringMeal
+}
+
+func (s *Session) MealContext() (*mealSessionContext, error) {
+	for _, turn := range slices.Backward(s.Transcript) {
+		if turn.Role != RoleSystem {
+			continue
+		}
+
+		var mealCtx mealSessionContext
+		if err := json.Unmarshal([]byte(turn.Text), &mealCtx); err != nil {
+			return nil, eris.Wrap(err, "Unmarshal meal session context")
+		}
+
+		return &mealCtx, nil
+	}
+
+	return nil, eris.New("Meal session context not found in transcript")
 }
 
 type Assessment struct {

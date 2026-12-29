@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adriein/soma/app/internal/coach"
 	"github.com/adriein/soma/app/internal/customer"
+	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/rotisserie/eris"
 )
@@ -25,14 +27,18 @@ const (
 	MealConfirmCallbackPrefix = "meal_confirm"
 	MealEatenYesAction        = "yes"
 	MealEatenNoAction         = "no"
+
+	CallbackSeenTTL = 24 * time.Hour
 )
 
 type Worker struct {
-	logger       *slog.Logger
-	telegram     transport.Bot
-	ch           chan transport.TelegramUpdate
-	customerServ customer.CustomerService
-	coachServ    coach.CoachService
+	logger        *slog.Logger
+	telegram      transport.Bot
+	ch            chan transport.TelegramUpdate
+	customerServ  customer.CustomerService
+	coachServ     coach.CoachService
+	callbackMu    sync.Mutex
+	seenCallbacks map[string]time.Time
 }
 
 func New(
@@ -44,11 +50,12 @@ func New(
 	ch := make(chan transport.TelegramUpdate, 20)
 
 	return &Worker{
-		logger:       logger,
-		telegram:     telegram,
-		customerServ: customerServ,
-		coachServ:    coachServ,
-		ch:           ch,
+		logger:        logger,
+		telegram:      telegram,
+		customerServ:  customerServ,
+		coachServ:     coachServ,
+		ch:            ch,
+		seenCallbacks: make(map[string]time.Time),
 	}
 }
 
@@ -135,6 +142,10 @@ func (w *Worker) handleCallback(ctx context.Context, callback *transport.Telegra
 		w.logger.Warn("Failed to answer callback query", "callback_id", callback.ID, "error", err)
 	}
 
+	if w.isDuplicateCallback(callback.ID) {
+		return nil
+	}
+
 	chatID := callback.Message.Chat.ID
 	if chatID == 0 {
 		return eris.New("callback query missing chat ID")
@@ -148,16 +159,40 @@ func (w *Worker) handleCallback(ctx context.Context, callback *transport.Telegra
 
 	switch parts[0] {
 	case MealEatenCallbackPrefix:
-		return w.handleMealEatenCallback(ctx, chatID, callback.ID, parts)
+		return w.handleMealEatenCallback(ctx, chatID, parts)
 	case MealConfirmCallbackPrefix:
-		return w.handleMealConfirmCallback(ctx, chatID, callback.ID, parts)
+		return w.handleMealConfirmCallback(ctx, chatID, parts)
 	default:
 		w.logger.Warn("Unknown callback prefix", "data", callback.Data, "chat_id", chatID)
 		return nil
 	}
 }
 
-func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, callbackID string, parts []string) error {
+func (w *Worker) isDuplicateCallback(callbackID string) bool {
+	if callbackID == "" {
+		return false
+	}
+
+	now := clock.Now()
+
+	w.callbackMu.Lock()
+	defer w.callbackMu.Unlock()
+
+	for id, seenAt := range w.seenCallbacks {
+		if now.Sub(seenAt) > CallbackSeenTTL {
+			delete(w.seenCallbacks, id)
+		}
+	}
+
+	if _, exists := w.seenCallbacks[callbackID]; exists {
+		return true
+	}
+
+	w.seenCallbacks[callbackID] = now
+	return false
+}
+
+func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, parts []string) error {
 	if len(parts) < 3 || parts[2] == "" {
 		return eris.New("callback query missing meal date")
 	}
@@ -169,19 +204,16 @@ func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, call
 
 	switch parts[1] {
 	case MealEatenYesAction:
-		if w.coachServ.IsDuplicateCallback(callbackID) {
-			return nil
-		}
 		return w.coachServ.AutoMealRegistration(ctx, chatID, mealDate)
 	case MealEatenNoAction:
-		return w.coachServ.StartAlternativeMealRegistration(ctx, chatID, callbackID, mealDate)
+		return w.coachServ.StartAlternativeMealRegistration(ctx, chatID, mealDate)
 	default:
 		w.logger.Warn("Unknown meal_eaten callback action", "action", parts[1], "chat_id", chatID)
 		return nil
 	}
 }
 
-func (w *Worker) handleMealConfirmCallback(ctx context.Context, chatID int64, callbackID string, parts []string) error {
+func (w *Worker) handleMealConfirmCallback(ctx context.Context, chatID int64, parts []string) error {
 	if len(parts) < 3 || parts[2] == "" {
 		return eris.New("callback query missing pending meal ID")
 	}
@@ -190,9 +222,9 @@ func (w *Worker) handleMealConfirmCallback(ctx context.Context, chatID int64, ca
 
 	switch parts[1] {
 	case MealEatenYesAction:
-		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, callbackID, pendingID, true)
+		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, pendingID, true)
 	case MealEatenNoAction:
-		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, callbackID, pendingID, false)
+		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, pendingID, false)
 	default:
 		w.logger.Warn("Unknown meal_confirm callback action", "action", parts[1], "chat_id", chatID)
 		return nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
@@ -141,29 +140,5 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 				"error", err,
 			)
 		}
-	}
-}
-
-func buildMealPromptText(mealType nutrition.MealType, foodNames []string) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "¿Has comido esta comida ahora? (%s)\n", mealTypeLabel(mealType))
-	for _, name := range foodNames {
-		fmt.Fprintf(&b, "• %s\n", name)
-	}
-
-	return strings.TrimSpace(b.String())
-}
-
-func mealTypeLabel(mealType nutrition.MealType) string {
-	switch mealType {
-	case nutrition.MealBreakfast:
-		return "Desayuno"
-	case nutrition.MealLunch:
-		return "Comida"
-	case nutrition.MealDinner:
-		return "Cena"
-	default:
-		return string(mealType)
 	}
 }
