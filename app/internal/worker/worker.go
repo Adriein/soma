@@ -19,6 +19,7 @@ const (
 	AuthWorkerCommand          = "/auth"
 	AssessmentWorkerCommand    = "/assessment"
 	RunAssessmentWorkerCommand = "/run"
+	CancelWorkerCommand        = "/cancel"
 
 	MealEatenCallbackPrefix   = "meal_eaten"
 	MealConfirmCallbackPrefix = "meal_confirm"
@@ -112,6 +113,11 @@ func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpda
 		}
 	case RunAssessmentWorkerCommand:
 		err := w.handleRun(ctx, update, args)
+		if err != nil {
+			w.logger.Error(eris.ToString(err, true))
+		}
+	case CancelWorkerCommand:
+		err := w.handleCancel(ctx, update, args)
 		if err != nil {
 			w.logger.Error(eris.ToString(err, true))
 		}
@@ -218,6 +224,14 @@ func (w *Worker) handleReply(ctx context.Context, update transport.TelegramUpdat
 func (w *Worker) handleRun(ctx context.Context, update transport.TelegramUpdate, args []string) error {
 	if len(args) == 1 {
 		return w.coachServ.RunSession(ctx, update.Message.Chat.ID)
+	}
+
+	return nil
+}
+
+func (w *Worker) handleCancel(ctx context.Context, update transport.TelegramUpdate, args []string) error {
+	if len(args) == 1 {
+		return w.coachServ.CancelSession(ctx, update.Message.Chat.ID)
 	}
 
 	return nil

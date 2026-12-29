@@ -27,7 +27,6 @@ type ctxKey string
 const (
 	AssessmentChunkMaxCharLength        = 2000
 	MaxEvalDays                         = 90
-	PendingMealTTL                      = 1 * time.Hour
 	CallbackSeenTTL                     = 24 * time.Hour
 	CtxSessionID                 ctxKey = "SessionID"
 )
@@ -81,27 +80,19 @@ func (s *Service) StartSession(ctx context.Context, chatID int64) error {
 
 	ctx = context.WithValue(ctx, CtxSessionID, sessionID)
 
-	if active, err := s.sessionRepo.GetActiveByChatID(ctx, chatID); err != nil {
-		if !errors.Is(err, ErrSessionNotFound) {
-			return s.notifyFailure(
-				ctx,
-				chatID,
-				sessionID,
-				"❌ Error al iniciar la sesión\\.",
-				"Failed to check active coach session",
-				eris.Wrap(err, "Check active session"),
-			)
-		}
-	} else {
-		active.State = StateCancelled
-		if saveErr := s.sessionRepo.Save(ctx, active); saveErr != nil {
-			s.logger.Error(
-				"Failed to close previous active session",
-				"session_id", active.Slug,
-				"chat_id", chatID,
-				"error", saveErr,
-			)
-		}
+	canStart, err := s.ensureNoActiveSession(ctx, chatID)
+	if err != nil {
+		return s.notifyFailure(
+			ctx,
+			chatID,
+			sessionID,
+			"❌ Error al iniciar la sesión\\.",
+			"Failed to check active coach session",
+			err,
+		)
+	}
+	if !canStart {
+		return nil
 	}
 
 	if _, err := s.customerServ.GetCustomer(ctx, chatID); err != nil {
@@ -173,20 +164,6 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
 
 	if isMealSessionState(session.State) {
-		if isMealSessionExpired(session, clock.Now()) {
-			session.State = StateCancelled
-			if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
-				s.logger.Error(
-					"Failed to expire meal registration session",
-					"session_id", session.Slug,
-					"chat_id", chatID,
-					"error", saveErr,
-				)
-			}
-
-			return s.sendNoActiveSession(ctx, chatID)
-		}
-
 		switch session.State {
 		case StateAwaitingMealDescription:
 			return s.handleMealDescriptionReply(ctx, session, input)
@@ -501,8 +478,12 @@ func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID i
 		return nil
 	}
 
-	if err := s.cancelActiveSessionIfExists(ctx, chatID); err != nil {
+	canStart, err := s.ensureNoActiveSession(ctx, chatID)
+	if err != nil {
 		return err
+	}
+	if !canStart {
+		return nil
 	}
 
 	sessionID := helper.TinyUuid()
@@ -576,32 +557,6 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 	}
 
 	if session.Slug != pendingID || session.State != StateAwaitingMealConfirmation {
-		return nil
-	}
-
-	if isMealSessionExpired(session, clock.Now()) {
-		session.State = StateCancelled
-
-		if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
-			s.logger.Error(
-				"Failed to save expired meal confirmation session",
-				"session_id", session.Slug,
-				"chat_id", chatID,
-				"error", saveErr,
-			)
-
-			return eris.Wrap(saveErr, "Save expired meal confirmation session")
-		}
-
-		sendErr := s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-			ChatID: chatID,
-			Text:   "La confirmación ha expirado. No se ha registrado ninguna comida.",
-		})
-
-		if sendErr != nil {
-			return eris.Wrap(sendErr, "Send meal confirmation expired message")
-		}
-
 		return nil
 	}
 
@@ -795,26 +750,26 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 	})
 }
 
-func (s *Service) cancelActiveSessionIfExists(ctx context.Context, chatID int64) error {
+func (s *Service) ensureNoActiveSession(ctx context.Context, chatID int64) (bool, error) {
 	active, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
 	if err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
-			return nil
+			return true, nil
 		}
-		return eris.Wrap(err, "Check active session")
+		return false, eris.Wrap(err, "Check active session")
 	}
 
-	active.State = StateCancelled
-	if saveErr := s.sessionRepo.Save(ctx, active); saveErr != nil {
-		s.logger.Error(
-			"Failed to close previous active session",
-			"session_id", active.Slug,
-			"chat_id", chatID,
-			"error", saveErr,
-		)
+	msg := transport.TelegramOutgoingMessage{
+		ChatID:    chatID,
+		Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n⚠️ Ya tienes una sesión activa\\. Usa /cancel para cerrarla antes de iniciar una nueva\\.", active.Slug),
+		ParseMode: transport.TelegramMarkdownV2,
 	}
 
-	return nil
+	if sendErr := s.bot.SendMessage(ctx, msg); sendErr != nil {
+		return false, eris.Wrap(sendErr, "Send active session warning")
+	}
+
+	return false, nil
 }
 
 func (s *Service) failMealSession(ctx context.Context, session *Session, userText string, err error) error {
@@ -856,15 +811,6 @@ func isMealSessionState(state State) bool {
 	return state == StateAwaitingMealDescription ||
 		state == StateAwaitingMealConfirmation ||
 		state == StateRegisteringMeal
-}
-
-func isMealSessionExpired(session *Session, now time.Time) bool {
-	if len(session.Transcript) > 0 {
-		lastTurn := session.Transcript[len(session.Transcript)-1]
-		return now.Unix()-lastTurn.Timestamp > int64(PendingMealTTL.Seconds())
-	}
-
-	return now.Sub(session.UpdatedAt) > PendingMealTTL
 }
 
 func extractMealSessionContext(session *Session) (*mealSessionContext, error) {
