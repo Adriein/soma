@@ -548,7 +548,14 @@ func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID i
 		Text:   promptText,
 	}); err != nil {
 		session.State = StateCancelled
-		_ = s.sessionRepo.Save(ctx, session)
+		if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
+			s.logger.Error(
+				"Failed to cancel meal registration session after send error",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", saveErr,
+			)
+		}
 		return eris.Wrap(err, "Send meal description prompt")
 	}
 
@@ -574,11 +581,27 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 
 	if isMealSessionExpired(session, clock.Now()) {
 		session.State = StateCancelled
-		_ = s.sessionRepo.Save(ctx, session)
-		_ = s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+
+		if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
+			s.logger.Error(
+				"Failed to save expired meal confirmation session",
+				"session_id", session.Slug,
+				"chat_id", chatID,
+				"error", saveErr,
+			)
+
+			return eris.Wrap(saveErr, "Save expired meal confirmation session")
+		}
+
+		sendErr := s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
 			ChatID: chatID,
 			Text:   "La confirmación ha expirado. No se ha registrado ninguna comida.",
 		})
+
+		if sendErr != nil {
+			return eris.Wrap(sendErr, "Send meal confirmation expired message")
+		}
+
 		return nil
 	}
 
@@ -795,7 +818,14 @@ func (s *Service) cancelActiveSessionIfExists(ctx context.Context, chatID int64)
 }
 
 func (s *Service) failMealSession(ctx context.Context, session *Session, userText string, err error) error {
-	_ = s.endMealSessionWithMessage(ctx, session, StateCancelled, userText)
+	if endErr := s.endMealSessionWithMessage(ctx, session, StateCancelled, userText); endErr != nil {
+		s.logger.Error(
+			"Failed to send meal session failure feedback",
+			"session_id", session.Slug,
+			"chat_id", session.ChatID,
+			"error", endErr,
+		)
+	}
 	return err
 }
 
