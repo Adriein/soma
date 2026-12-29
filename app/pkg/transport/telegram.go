@@ -17,9 +17,10 @@ import (
 
 const (
 	TelegramAPIURL               = "https://api.telegram.org"
-	TelegramAPIGetUpdatesMethod  = "getUpdates"
-	TelegramAPISendMessageMethod = "sendMessage"
-	TelegramMarkdownV2           = "MarkdownV2"
+	TelegramAPIGetUpdatesMethod         = "getUpdates"
+	TelegramAPISendMessageMethod        = "sendMessage"
+	TelegramAPIAnswerCallbackQueryMethod = "answerCallbackQuery"
+	TelegramMarkdownV2                  = "MarkdownV2"
 	TelegramMaxMessageCharLength = 4000
 )
 
@@ -84,9 +85,15 @@ type TelegramOutgoingMessage struct {
 	ReplyMarkup *TelegramInlineKeyboardMarkup `json:"reply_markup,omitempty"`
 }
 
+type TelegramAnswerCallbackQuery struct {
+	CallbackQueryID string `json:"callback_query_id"`
+	Text            string `json:"text,omitempty"`
+}
+
 type Bot interface {
 	Poll(ctx context.Context, ch chan<- TelegramUpdate)
 	SendMessage(ctx context.Context, payload TelegramOutgoingMessage) error
+	AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error
 }
 
 type TelegramBot struct {
@@ -173,12 +180,23 @@ func (b *TelegramBot) Poll(ctx context.Context, ch chan<- TelegramUpdate) {
 }
 
 func (b *TelegramBot) SendMessage(ctx context.Context, payload TelegramOutgoingMessage) error {
+	return b.postJSON(ctx, TelegramAPISendMessageMethod, payload)
+}
+
+func (b *TelegramBot) AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error {
+	return b.postJSON(ctx, TelegramAPIAnswerCallbackQueryMethod, TelegramAnswerCallbackQuery{
+		CallbackQueryID: callbackQueryID,
+		Text:            text,
+	})
+}
+
+func (b *TelegramBot) postJSON(ctx context.Context, method string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return eris.Wrap(err, "Error marshalling payload")
 	}
 
-	url := fmt.Sprintf("%s/%s", b.url, TelegramAPISendMessageMethod)
+	url := fmt.Sprintf("%s/%s", b.url, method)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

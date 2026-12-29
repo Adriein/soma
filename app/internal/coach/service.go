@@ -2,11 +2,13 @@ package coach
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adriein/soma/app/internal/customer"
@@ -25,6 +27,8 @@ type ctxKey string
 const (
 	AssessmentChunkMaxCharLength        = 2000
 	MaxEvalDays                         = 90
+	PendingMealTTL                      = 1 * time.Hour
+	CallbackSeenTTL                     = 24 * time.Hour
 	CtxSessionID                 ctxKey = "SessionID"
 )
 
@@ -34,6 +38,9 @@ type CoachService interface {
 	RunSession(ctx context.Context, chatID int64) error
 	CancelSession(ctx context.Context, chatID int64) error
 	AutoMealRegistration(ctx context.Context, chatID int64, date time.Time) error
+	StartAlternativeMealRegistration(ctx context.Context, chatID int64, callbackID string, sourceDate time.Time) error
+	ConfirmAlternativeMealRegistration(ctx context.Context, chatID int64, callbackID string, pendingID string, confirmed bool) error
+	IsDuplicateCallback(callbackID string) bool
 }
 
 type Service struct {
@@ -44,6 +51,8 @@ type Service struct {
 	sessionRepo   SessionRepository
 	bot           transport.Bot
 	logger        *slog.Logger
+	callbackMu    sync.Mutex
+	seenCallbacks map[string]time.Time
 }
 
 func NewService(
@@ -63,6 +72,7 @@ func NewService(
 		sessionRepo:   sessionRepo,
 		bot:           bot,
 		logger:        logger,
+		seenCallbacks: make(map[string]time.Time),
 	}
 }
 
@@ -161,6 +171,37 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 	}
 
 	ctx = context.WithValue(ctx, CtxSessionID, session.Slug)
+
+	if isMealSessionState(session.State) {
+		if isMealSessionExpired(session, clock.Now()) {
+			session.State = StateCancelled
+			if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
+				s.logger.Error(
+					"Failed to expire meal registration session",
+					"session_id", session.Slug,
+					"chat_id", chatID,
+					"error", saveErr,
+				)
+			}
+
+			return s.sendNoActiveSession(ctx, chatID)
+		}
+
+		switch session.State {
+		case StateAwaitingMealDescription:
+			return s.handleMealDescriptionReply(ctx, session, input)
+		case StateAwaitingMealConfirmation:
+			return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+				ChatID: chatID,
+				Text:   "Por favor, confirma o rechaza la comida propuesta usando los botones de arriba.",
+			})
+		case StateRegisteringMeal:
+			return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+				ChatID: chatID,
+				Text:   "⏳ Estoy registrando tu comida, espera un momento.",
+			})
+		}
+	}
 
 	session.Transcript = append(session.Transcript, Turn{
 		Role:      RoleUser,
@@ -431,6 +472,400 @@ func (s *Service) AutoMealRegistration(ctx context.Context, chatID int64, date t
 	return nil
 }
 
+func (s *Service) IsDuplicateCallback(callbackID string) bool {
+	if callbackID == "" {
+		return false
+	}
+
+	now := clock.Now()
+
+	s.callbackMu.Lock()
+	defer s.callbackMu.Unlock()
+
+	for id, seenAt := range s.seenCallbacks {
+		if now.Sub(seenAt) > CallbackSeenTTL {
+			delete(s.seenCallbacks, id)
+		}
+	}
+
+	if _, exists := s.seenCallbacks[callbackID]; exists {
+		return true
+	}
+
+	s.seenCallbacks[callbackID] = now
+	return false
+}
+
+func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID int64, callbackID string, sourceDate time.Time) error {
+	if s.IsDuplicateCallback(callbackID) {
+		return nil
+	}
+
+	if err := s.cancelActiveSessionIfExists(ctx, chatID); err != nil {
+		return err
+	}
+
+	sessionID := helper.TinyUuid()
+	ctx = context.WithValue(ctx, CtxSessionID, sessionID)
+
+	mealCtx := mealSessionContext{
+		Date:     sourceDate.AddDate(0, 0, 7).Format(time.RFC3339),
+		MealType: mealTypeForHour(sourceDate.In(clock.Location()).Hour()),
+	}
+
+	ctxBytes, err := json.Marshal(mealCtx)
+	if err != nil {
+		return eris.Wrap(err, "Marshal meal session context")
+	}
+
+	promptText := "¿Qué has comido? Descríbelo en un mensaje (por ejemplo: \"pollo, arroz y manzana\")."
+	nowTS := clock.Timestamp()
+
+	session := &Session{
+		Slug:   sessionID,
+		ChatID: chatID,
+		State:  StateAwaitingMealDescription,
+		Transcript: []Turn{
+			{
+				Role:      RoleSystem,
+				Text:      string(ctxBytes),
+				Timestamp: nowTS,
+			},
+			{
+				Role:      RoleBot,
+				Text:      promptText,
+				Timestamp: nowTS,
+			},
+		},
+	}
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		return eris.Wrap(err, "Save meal registration session")
+	}
+
+	if err := s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+		ChatID: chatID,
+		Text:   promptText,
+	}); err != nil {
+		session.State = StateCancelled
+		_ = s.sessionRepo.Save(ctx, session)
+		return eris.Wrap(err, "Send meal description prompt")
+	}
+
+	return nil
+}
+
+func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID int64, callbackID string, pendingID string, confirmed bool) error {
+	if s.IsDuplicateCallback(callbackID) {
+		return nil
+	}
+
+	session, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, ErrSessionNotFound) {
+			return nil
+		}
+		return eris.Wrap(err, "Get active session for meal confirmation")
+	}
+
+	if session.Slug != pendingID || session.State != StateAwaitingMealConfirmation {
+		return nil
+	}
+
+	if isMealSessionExpired(session, clock.Now()) {
+		session.State = StateCancelled
+		_ = s.sessionRepo.Save(ctx, session)
+		_ = s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+			ChatID: chatID,
+			Text:   "La confirmación ha expirado. No se ha registrado ninguna comida.",
+		})
+		return nil
+	}
+
+	if !confirmed {
+		claimed, err := s.sessionRepo.TryTransitionState(ctx, session.ID, StateAwaitingMealConfirmation, StateCancelled)
+		if err != nil {
+			return eris.Wrap(err, "Cancel meal confirmation session")
+		}
+		if !claimed {
+			return nil
+		}
+
+		reply := "Entendido, no se ha registrado ninguna comida."
+		session.State = StateCancelled
+		session.Transcript = append(session.Transcript,
+			Turn{Role: RoleUser, Text: "No", Timestamp: clock.Timestamp()},
+			Turn{Role: RoleBot, Text: reply, Timestamp: clock.Timestamp()},
+		)
+		if err := s.sessionRepo.Save(ctx, session); err != nil {
+			return eris.Wrap(err, "Save rejected meal session")
+		}
+
+		return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+			ChatID: chatID,
+			Text:   reply,
+		})
+	}
+
+	claimed, err := s.sessionRepo.TryTransitionState(ctx, session.ID, StateAwaitingMealConfirmation, StateRegisteringMeal)
+	if err != nil {
+		return eris.Wrap(err, "Claim meal confirmation session")
+	}
+	if !claimed {
+		return nil
+	}
+
+	session.State = StateRegisteringMeal
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleUser,
+		Text:      "Sí",
+		Timestamp: clock.Timestamp(),
+	})
+
+	mealCtx, err := extractMealSessionContext(session)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error interno al recuperar la comida seleccionada.", err)
+	}
+
+	mealDate, err := time.Parse(time.RFC3339, mealCtx.Date)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error interno con la fecha de la comida.", eris.Wrap(err, "Parse meal session date"))
+	}
+
+	cust, err := s.customerServ.GetCustomer(ctx, chatID)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ No se pudo obtener tu perfil para registrar la comida.", eris.Wrap(err, "Fetch customer for saved meal registration"))
+	}
+
+	creds := nutrition.Credentials{
+		Token:    cust.Token,
+		Secret:   cust.TokenSecret,
+		Verifier: cust.TokenVerifier,
+	}
+
+	if err := s.nutritionTool.RegisterSavedMeal(ctx, creds, mealCtx.SelectedMealID, mealDate, mealCtx.MealType); err != nil {
+		return s.failMealSession(ctx, session, "❌ Error al registrar la comida seleccionada en FatSecret.", eris.Wrap(err, "Register saved meal"))
+	}
+
+	reply := fmt.Sprintf("✅ Comida registrada: %s", mealCtx.SelectedMealName)
+	session.State = StateCompleted
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleBot,
+		Text:      reply,
+		Timestamp: clock.Timestamp(),
+	})
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		s.logger.Error(
+			"Failed to save completed meal registration session",
+			"session_id", session.Slug,
+			"chat_id", chatID,
+			"error", err,
+		)
+	}
+
+	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+		ChatID: chatID,
+		Text:   reply,
+	})
+}
+
+func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Session, input string) error {
+	description := strings.TrimSpace(input)
+	if description == "" {
+		return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+			ChatID: session.ChatID,
+			Text:   "Por favor, describe qué has comido en un mensaje de texto.",
+		})
+	}
+
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleUser,
+		Text:      description,
+		Timestamp: clock.Timestamp(),
+	})
+
+	mealCtx, err := extractMealSessionContext(session)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error interno al recuperar el contexto de la comida.", err)
+	}
+
+	cust, err := s.customerServ.GetCustomer(ctx, session.ChatID)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ No se pudo obtener tu perfil para buscar tus comidas guardadas.", eris.Wrap(err, "Fetch customer for saved meals"))
+	}
+
+	creds := nutrition.Credentials{
+		Token:    cust.Token,
+		Secret:   cust.TokenSecret,
+		Verifier: cust.TokenVerifier,
+	}
+
+	candidates, err := s.nutritionTool.GetSavedMealCandidates(ctx, creds)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error al obtener tus comidas guardadas de FatSecret.", eris.Wrap(err, "Fetch saved meal candidates"))
+	}
+
+	if len(candidates) == 0 {
+		return s.endMealSessionWithMessage(ctx, session, StateCancelled, "No tienes comidas guardadas en FatSecret para poder identificar esta comida.")
+	}
+
+	sysPrompt, userPrompt, err := prompts.Render(prompts.AgentMealMatcher, MealMatcherPromptData{
+		MealType:    mealCtx.MealType,
+		Description: description,
+		Candidates:  candidates,
+	})
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error al preparar la búsqueda de tu comida.", eris.Wrap(err, "Render meal matcher prompt"))
+	}
+
+	match, err := s.aiServ.MatchSavedMeal(ctx, sysPrompt, userPrompt)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error al analizar tu descripción. Inténtalo de nuevo más tarde.", eris.Wrap(err, "Match saved meal with AI"))
+	}
+
+	var matchedCandidate *nutrition.SavedMealCandidate
+	if match.Matched && match.SavedMealID != "" {
+		for _, c := range candidates {
+			if c.ID == match.SavedMealID {
+				matchedCandidate = c
+				break
+			}
+		}
+	}
+
+	if matchedCandidate == nil {
+		return s.endMealSessionWithMessage(ctx, session, StateCancelled, "No he podido identificar ninguna comida guardada en tu FatSecret que coincida con lo que has descrito. No se ha registrado nada.")
+	}
+
+	mealCtx.SelectedMealID = matchedCandidate.ID
+	mealCtx.SelectedMealName = matchedCandidate.Name
+	mealCtx.SelectedMealFoods = append([]string(nil), matchedCandidate.Foods...)
+
+	ctxBytes, err := json.Marshal(mealCtx)
+	if err != nil {
+		return s.failMealSession(ctx, session, "❌ Error interno al guardar la comida seleccionada.", eris.Wrap(err, "Marshal matched meal context"))
+	}
+
+	confirmText := buildSavedMealConfirmationText(matchedCandidate, mealCtx.MealType)
+	nowTS := clock.Timestamp()
+
+	session.State = StateAwaitingMealConfirmation
+	session.Transcript = append(session.Transcript,
+		Turn{Role: RoleSystem, Text: string(ctxBytes), Timestamp: nowTS},
+		Turn{Role: RoleBot, Text: confirmText, Timestamp: nowTS},
+	)
+
+	if err := s.sessionRepo.Save(ctx, session); err != nil {
+		return eris.Wrap(err, "Save meal confirmation session")
+	}
+
+	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+		ChatID: session.ChatID,
+		Text:   confirmText,
+		ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
+			InlineKeyboard: [][]transport.InlineKeyboardButton{{
+				{Text: "Sí", CallbackData: fmt.Sprintf("meal_confirm:yes:%s", session.Slug)},
+				{Text: "No", CallbackData: fmt.Sprintf("meal_confirm:no:%s", session.Slug)},
+			}},
+		},
+	})
+}
+
+func (s *Service) cancelActiveSessionIfExists(ctx context.Context, chatID int64) error {
+	active, err := s.sessionRepo.GetActiveByChatID(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, ErrSessionNotFound) {
+			return nil
+		}
+		return eris.Wrap(err, "Check active session")
+	}
+
+	active.State = StateCancelled
+	if saveErr := s.sessionRepo.Save(ctx, active); saveErr != nil {
+		s.logger.Error(
+			"Failed to close previous active session",
+			"session_id", active.Slug,
+			"chat_id", chatID,
+			"error", saveErr,
+		)
+	}
+
+	return nil
+}
+
+func (s *Service) failMealSession(ctx context.Context, session *Session, userText string, err error) error {
+	_ = s.endMealSessionWithMessage(ctx, session, StateCancelled, userText)
+	return err
+}
+
+func (s *Service) endMealSessionWithMessage(ctx context.Context, session *Session, state State, userText string) error {
+	session.State = state
+	session.Transcript = append(session.Transcript, Turn{
+		Role:      RoleBot,
+		Text:      userText,
+		Timestamp: clock.Timestamp(),
+	})
+
+	if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
+		s.logger.Error(
+			"Failed to save terminal meal session",
+			"session_id", session.Slug,
+			"chat_id", session.ChatID,
+			"error", saveErr,
+		)
+	}
+
+	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
+		ChatID: session.ChatID,
+		Text:   userText,
+	})
+}
+
+func isMealSessionState(state State) bool {
+	return state == StateAwaitingMealDescription ||
+		state == StateAwaitingMealConfirmation ||
+		state == StateRegisteringMeal
+}
+
+func isMealSessionExpired(session *Session, now time.Time) bool {
+	if len(session.Transcript) > 0 {
+		lastTurn := session.Transcript[len(session.Transcript)-1]
+		return now.Unix()-lastTurn.Timestamp > int64(PendingMealTTL.Seconds())
+	}
+
+	return now.Sub(session.UpdatedAt) > PendingMealTTL
+}
+
+func extractMealSessionContext(session *Session) (*mealSessionContext, error) {
+	for i := len(session.Transcript) - 1; i >= 0; i-- {
+		if session.Transcript[i].Role != RoleSystem {
+			continue
+		}
+
+		var mealCtx mealSessionContext
+		if err := json.Unmarshal([]byte(session.Transcript[i].Text), &mealCtx); err != nil {
+			return nil, eris.Wrap(err, "Unmarshal meal session context")
+		}
+
+		return &mealCtx, nil
+	}
+
+	return nil, eris.New("Meal session context not found in transcript")
+}
+
+func buildSavedMealConfirmationText(candidate *nutrition.SavedMealCandidate, mealType nutrition.MealType) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "¿Quieres registrar esta comida guardada? (%s)\n", mealTypeLabel(mealType))
+	fmt.Fprintf(&b, "%s\n", candidate.Name)
+	for _, food := range candidate.Foods {
+		fmt.Fprintf(&b, "• %s\n", food)
+	}
+
+	return strings.TrimSpace(b.String())
+}
+
 func (s *Service) cancelSession(ctx context.Context, session *Session) error {
 	session.State = StateCancelled
 
@@ -460,23 +895,7 @@ func (s *Service) getActiveSessionOrNotify(ctx context.Context, chatID int64) (*
 	}
 
 	if errors.Is(err, ErrSessionNotFound) {
-		noSessionMsg := transport.TelegramOutgoingMessage{
-			ChatID:    chatID,
-			Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
-			ParseMode: transport.TelegramMarkdownV2,
-		}
-
-		if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
-			s.logger.Error(
-				"Failed sending domain error feedback",
-				"chat_id", chatID,
-				"error", sendErr,
-			)
-
-			return nil, eris.Wrap(sendErr, "Send no active session feedback")
-		}
-
-		return nil, nil
+		return nil, s.sendNoActiveSession(ctx, chatID)
 	}
 
 	s.logger.Error(
@@ -499,6 +918,26 @@ func (s *Service) getActiveSessionOrNotify(ctx context.Context, chatID int64) (*
 	}
 
 	return nil, eris.Wrap(err, "Get active session")
+}
+
+func (s *Service) sendNoActiveSession(ctx context.Context, chatID int64) error {
+	noSessionMsg := transport.TelegramOutgoingMessage{
+		ChatID:    chatID,
+		Text:      "*SomaBot*\n\n⚠️ No tienes ninguna sesión activa\\. Usa /assessment para iniciar una\\.",
+		ParseMode: transport.TelegramMarkdownV2,
+	}
+
+	if sendErr := s.bot.SendMessage(ctx, noSessionMsg); sendErr != nil {
+		s.logger.Error(
+			"Failed sending domain error feedback",
+			"chat_id", chatID,
+			"error", sendErr,
+		)
+
+		return eris.Wrap(sendErr, "Send no active session feedback")
+	}
+
+	return nil
 }
 
 func (s *Service) notifyFailure(ctx context.Context, chatID int64, sessionID, userText, logMsg string, err error) error {

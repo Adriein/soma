@@ -20,9 +20,10 @@ const (
 	AssessmentWorkerCommand    = "/assessment"
 	RunAssessmentWorkerCommand = "/run"
 
-	MealEatenCallbackPrefix = "meal_eaten"
-	MealEatenYesAction      = "yes"
-	MealEatenNoAction       = "no"
+	MealEatenCallbackPrefix   = "meal_eaten"
+	MealConfirmCallbackPrefix = "meal_confirm"
+	MealEatenYesAction        = "yes"
+	MealEatenNoAction         = "no"
 )
 
 type Worker struct {
@@ -124,34 +125,70 @@ func (w *Worker) handleUpdate(ctx context.Context, update transport.TelegramUpda
 }
 
 func (w *Worker) handleCallback(ctx context.Context, callback *transport.TelegramCallbackQuery) error {
+	if err := w.telegram.AnswerCallbackQuery(ctx, callback.ID, ""); err != nil {
+		w.logger.Warn("Failed to answer callback query", "callback_id", callback.ID, "error", err)
+	}
+
 	chatID := callback.Message.Chat.ID
 	if chatID == 0 {
 		return eris.New("callback query missing chat ID")
 	}
 
 	parts := strings.SplitN(callback.Data, ":", 3)
-	if len(parts) < 2 || parts[0] != MealEatenCallbackPrefix {
+	if len(parts) < 2 {
 		w.logger.Warn("Unknown callback data", "data", callback.Data, "chat_id", chatID)
 		return nil
 	}
 
+	switch parts[0] {
+	case MealEatenCallbackPrefix:
+		return w.handleMealEatenCallback(ctx, chatID, callback.ID, parts)
+	case MealConfirmCallbackPrefix:
+		return w.handleMealConfirmCallback(ctx, chatID, callback.ID, parts)
+	default:
+		w.logger.Warn("Unknown callback prefix", "data", callback.Data, "chat_id", chatID)
+		return nil
+	}
+}
+
+func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, callbackID string, parts []string) error {
+	if len(parts) < 3 || parts[2] == "" {
+		return eris.New("callback query missing meal date")
+	}
+
+	mealDate, err := time.Parse(time.RFC3339, parts[2])
+	if err != nil {
+		return eris.Wrap(err, "parse meal date from callback data")
+	}
+
 	switch parts[1] {
 	case MealEatenYesAction:
-		if len(parts) < 3 || parts[2] == "" {
-			return eris.New("callback query missing meal date")
+		if w.coachServ.IsDuplicateCallback(callbackID) {
+			return nil
 		}
-
-		mealDate, err := time.Parse(time.RFC3339, parts[2])
-		if err != nil {
-			return eris.Wrap(err, "parse meal date from callback data")
-		}
-
 		return w.coachServ.AutoMealRegistration(ctx, chatID, mealDate)
 	case MealEatenNoAction:
-		w.logger.Debug("User did not eat the meal", "chat_id", chatID)
-		return nil
+		return w.coachServ.StartAlternativeMealRegistration(ctx, chatID, callbackID, mealDate)
 	default:
 		w.logger.Warn("Unknown meal_eaten callback action", "action", parts[1], "chat_id", chatID)
+		return nil
+	}
+}
+
+func (w *Worker) handleMealConfirmCallback(ctx context.Context, chatID int64, callbackID string, parts []string) error {
+	if len(parts) < 3 || parts[2] == "" {
+		return eris.New("callback query missing pending meal ID")
+	}
+
+	pendingID := parts[2]
+
+	switch parts[1] {
+	case MealEatenYesAction:
+		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, callbackID, pendingID, true)
+	case MealEatenNoAction:
+		return w.coachServ.ConfirmAlternativeMealRegistration(ctx, chatID, callbackID, pendingID, false)
+	default:
+		w.logger.Warn("Unknown meal_confirm callback action", "action", parts[1], "chat_id", chatID)
 		return nil
 	}
 }

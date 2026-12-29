@@ -370,6 +370,12 @@ func (fs *FatSecret) GetFoodInSavedMeal(ctx context.Context, creds nutrition.Cre
 	return meals, nil
 }
 
+// RegisterSavedMeal registers a FatSecret Saved Meal for the given date and meal slot.
+// To be implemented separately.
+func (fs *FatSecret) RegisterSavedMeal(ctx context.Context, creds nutrition.Credentials, savedMealID string, date time.Time, mealType nutrition.MealType) error {
+	return eris.New("RegisterSavedMeal not implemented")
+}
+
 func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {
 	return &nutrition.Meal{
 		ID:                 fsMeal.ID,

@@ -14,6 +14,7 @@ const (
 	AgentNutrition   Agent = "nutrition"
 	AgentTraining    Agent = "training"
 	AgentCoordinator Agent = "coordinator"
+	AgentMealMatcher Agent = "meal_matcher"
 )
 
 //go:embed shared/*.tmpl agents/*/*.tmpl

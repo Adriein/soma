@@ -12,18 +12,22 @@ import (
 type State string
 
 const (
-	StateAwaitingDays   State = "awaiting_days"
-	StateAwaitingAction State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
-	StateRunning        State = "running"
-	StateCompleted      State = "completed"
-	StateCancelled      State = "cancelled"
+	StateAwaitingDays             State = "awaiting_days"
+	StateAwaitingAction           State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
+	StateRunning                  State = "running"
+	StateAwaitingMealDescription  State = "awaiting_meal_description"
+	StateAwaitingMealConfirmation State = "awaiting_meal_confirmation"
+	StateRegisteringMeal          State = "registering_meal"
+	StateCompleted                State = "completed"
+	StateCancelled                State = "cancelled"
 )
 
 type Role string
 
 const (
-	RoleUser Role = "user"
-	RoleBot  Role = "bot"
+	RoleUser   Role = "user"
+	RoleBot    Role = "bot"
+	RoleSystem Role = "system"
 )
 
 type Turn struct {
@@ -63,4 +67,18 @@ type AssessmentData struct {
 	Workouts []*workout.Workout
 	Plan     string
 	Sources  string
+}
+
+type MealMatcherPromptData struct {
+	MealType    nutrition.MealType
+	Description string
+	Candidates  []*nutrition.SavedMealCandidate
+}
+
+type mealSessionContext struct {
+	Date              string             `json:"date"`
+	MealType          nutrition.MealType `json:"mealType"`
+	SelectedMealID    string             `json:"selectedMealId,omitempty"`
+	SelectedMealName  string             `json:"selectedMealName,omitempty"`
+	SelectedMealFoods []string           `json:"selectedMealFoods,omitempty"`
 }

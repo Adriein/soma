@@ -14,6 +14,7 @@ var ErrSessionNotFound = eris.New("Session not found")
 type SessionRepository interface {
 	Save(ctx context.Context, session *Session) error
 	GetActiveByChatID(ctx context.Context, chatID int64) (*Session, error)
+	TryTransitionState(ctx context.Context, sessionID int, fromState, toState State) (bool, error)
 }
 
 type SQLiteSessionRepository struct {
@@ -239,4 +240,26 @@ func (r *SQLiteSessionRepository) GetActiveByChatID(ctx context.Context, chatID 
 	}
 
 	return &s, nil
+}
+
+func (r *SQLiteSessionRepository) TryTransitionState(ctx context.Context, sessionID int, fromState, toState State) (bool, error) {
+	query := `
+		UPDATE so_coach_session
+		SET
+			socs_state    = ?,
+			socs_date_upd = datetime('now')
+		WHERE socs_id = ? AND socs_state = ?;
+	`
+
+	res, err := r.connection.ExecContext(ctx, query, toState, sessionID, fromState)
+	if err != nil {
+		return false, eris.Wrap(err, "Error transitioning session state")
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return false, eris.Wrap(err, "Error checking transitioned session rows")
+	}
+
+	return rowsAffected == 1, nil
 }

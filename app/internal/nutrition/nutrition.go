@@ -35,3 +35,11 @@ type Meal struct {
 	VitaminA           string
 	VitaminC           string
 }
+
+type SavedMealCandidate struct {
+	ID          string
+	Name        string
+	Description string
+	MealType    MealType
+	Foods       []string
+}

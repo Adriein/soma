@@ -1,0 +1,6 @@
+{{define "user"}}Target meal slot: {{.MealType}}
+User description: {{.Description}}
+
+Available Saved Meals:
+{{range .Candidates}}- ID: {{.ID}} | Name: {{.Name}} | Meal Slot: {{.MealType}} | Foods: {{range $i, $f := .Foods}}{{if $i}}, {{end}}{{$f}}{{end}}
+{{end}}{{end}}

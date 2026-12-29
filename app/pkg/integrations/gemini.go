@@ -77,10 +77,17 @@ type AgentReport struct {
 	Actions      []string `json:"actions"`
 }
 
+type SavedMealMatch struct {
+	Matched     bool   `json:"matched"`
+	SavedMealID string `json:"saved_meal_id"`
+	Reason      string `json:"reason"`
+}
+
 // --- Client ---
 
 type AI interface {
 	Ask(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error)
+	MatchSavedMeal(ctx context.Context, systemPrompt, userPrompt string) (*SavedMealMatch, error)
 }
 
 type Gemini struct {
@@ -130,11 +137,54 @@ func agentReportSchema() *Schema {
 	}
 }
 
+func savedMealMatchSchema() *Schema {
+	return &Schema{
+		Type: "OBJECT",
+		Properties: map[string]Schema{
+			"matched": {
+				Type:        "BOOLEAN",
+				Description: "True only if one of the provided Saved Meals clearly matches the user's description.",
+			},
+			"saved_meal_id": {
+				Type:        "STRING",
+				Description: "The exact ID of the matched Saved Meal, or empty string if matched is false.",
+			},
+			"reason": {
+				Type:        "STRING",
+				Description: "Brief explanation of why the meal matched or why no meal matched.",
+			},
+		},
+		Required: []string{
+			"matched",
+			"saved_meal_id",
+			"reason",
+		},
+	}
+}
+
 func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*AgentReport, error) {
+	var report AgentReport
+	if err := g.generateStructured(ctx, systemPrompt, userPrompt, agentReportSchema(), &report); err != nil {
+		return nil, err
+	}
+
+	return &report, nil
+}
+
+func (g *Gemini) MatchSavedMeal(ctx context.Context, systemPrompt, userPrompt string) (*SavedMealMatch, error) {
+	var match SavedMealMatch
+	if err := g.generateStructured(ctx, systemPrompt, userPrompt, savedMealMatchSchema(), &match); err != nil {
+		return nil, err
+	}
+
+	return &match, nil
+}
+
+func (g *Gemini) generateStructured(ctx context.Context, systemPrompt, userPrompt string, schema *Schema, out any) error {
 	apiKey := os.Getenv(constants.GeminiApiKey)
 
 	if apiKey == "" {
-		return nil, eris.New("Gemini API key is missing")
+		return eris.New("Gemini API key is missing")
 	}
 
 	reqBody := GeminiRequest{
@@ -150,13 +200,13 @@ func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*Age
 		GenerationConfig: &GenerationConfig{
 			Temperature:      0.3,
 			ResponseMimeType: "application/json",
-			ResponseSchema:   agentReportSchema(),
+			ResponseSchema:   schema,
 		},
 	}
 
 	jsonData, err := json.Marshal(reqBody)
 	if err != nil {
-		return nil, eris.Wrap(err, "Gemini error marshaling request json")
+		return eris.Wrap(err, "Gemini error marshaling request json")
 	}
 
 	var (
@@ -168,14 +218,14 @@ func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*Age
 		g.logger.Debug("Trying Gemini model", "model", model)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf(GeminiURL, model), bytes.NewReader(jsonData))
 		if err != nil {
-			return nil, eris.Wrap(err, "Gemini error creating request")
+			return eris.Wrap(err, "Gemini error creating request")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-goog-api-key", apiKey)
 
 		resp, err := g.httpClient.Do(req)
 		if err != nil {
-			return nil, eris.Wrap(err, "Gemini error doing request")
+			return eris.Wrap(err, "Gemini error doing request")
 		}
 		resBody, err = io.ReadAll(resp.Body)
 
@@ -184,7 +234,7 @@ func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*Age
 		}
 
 		if err != nil {
-			return nil, eris.Wrap(err, "Gemini error reading response")
+			return eris.Wrap(err, "Gemini error reading response")
 		}
 
 		if resp.StatusCode != http.StatusOK {
@@ -193,7 +243,7 @@ func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*Age
 				continue
 			}
 
-			return nil, eris.Errorf("Gemini response error, %s with http code %d", string(resBody), resp.StatusCode)
+			return eris.Errorf("Gemini response error, %s with http code %d", string(resBody), resp.StatusCode)
 		}
 
 		succeeded = true
@@ -202,22 +252,21 @@ func (g *Gemini) Ask(ctx context.Context, systemPrompt, userPrompt string) (*Age
 	}
 
 	if !succeeded {
-		return nil, ErrAISpikeDemand
+		return ErrAISpikeDemand
 	}
 
 	var rawResp GeminiRawResponse
 	if err := json.Unmarshal(resBody, &rawResp); err != nil {
-		return nil, eris.Wrap(err, "Gemini error unmarshaling wrapper response")
+		return eris.Wrap(err, "Gemini error unmarshaling wrapper response")
 	}
 
 	if len(rawResp.Candidates) == 0 || len(rawResp.Candidates[0].Content.Parts) == 0 {
-		return nil, eris.New("Gemini empty candidates in response")
+		return eris.New("Gemini empty candidates in response")
 	}
 
-	var report AgentReport
-	if err := json.Unmarshal([]byte(rawResp.Candidates[0].Content.Parts[0].Text), &report); err != nil {
-		return nil, eris.Wrap(err, "Gemini error unmarshaling structured JSON output")
+	if err := json.Unmarshal([]byte(rawResp.Candidates[0].Content.Parts[0].Text), out); err != nil {
+		return eris.Wrap(err, "Gemini error unmarshaling structured JSON output")
 	}
 
-	return &report, nil
+	return nil
 }
