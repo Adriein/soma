@@ -71,7 +71,7 @@ func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID i
 		return eris.Wrap(err, "Marshal meal session context")
 	}
 
-	promptText := "¿Qué has comido? Descríbelo en un mensaje (por ejemplo: \"pollo, arroz y manzana\")."
+	promptText := fmt.Sprintf("*SomaBot \\#%s*\n\n¿Qué has comido? Descríbelo en un mensaje \\(por ejemplo: \"pollo, arroz y manzana\"\\)\\.", sessionID)
 	nowTS := clock.Timestamp()
 
 	session := &Session{
@@ -97,8 +97,9 @@ func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID i
 	}
 
 	if err := s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-		ChatID: chatID,
-		Text:   promptText,
+		ChatID:    chatID,
+		Text:      promptText,
+		ParseMode: transport.TelegramMarkdownV2,
 	}); err != nil {
 		session.State = StateCancelled
 		if saveErr := s.sessionRepo.Save(ctx, session); saveErr != nil {
@@ -137,7 +138,7 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 			return nil
 		}
 
-		reply := "Entendido, no se ha registrado ninguna comida."
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\nEntendido, no se ha registrado ninguna comida\\.", session.Slug)
 		session.State = StateCancelled
 		session.Transcript = append(session.Transcript,
 			Turn{Role: RoleUser, Text: "No", Timestamp: clock.Timestamp()},
@@ -148,8 +149,9 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 		}
 
 		return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-			ChatID: chatID,
-			Text:   reply,
+			ChatID:    chatID,
+			Text:      reply,
+			ParseMode: transport.TelegramMarkdownV2,
 		})
 	}
 
@@ -193,7 +195,7 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 		return s.failMealSession(ctx, session, "❌ Error al registrar la comida seleccionada en FatSecret.", eris.Wrap(err, "Register saved meal"))
 	}
 
-	reply := fmt.Sprintf("✅ Comida registrada: %s", mealCtx.SelectedMealName)
+	reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Comida registrada: %s", session.Slug, helper.EscapeText(mealCtx.SelectedMealName))
 	session.State = StateCompleted
 	session.Transcript = append(session.Transcript, Turn{
 		Role:      RoleBot,
@@ -211,8 +213,9 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 	}
 
 	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-		ChatID: chatID,
-		Text:   reply,
+		ChatID:    chatID,
+		Text:      reply,
+		ParseMode: transport.TelegramMarkdownV2,
 	})
 }
 
@@ -220,8 +223,9 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 	description := strings.TrimSpace(input)
 	if description == "" {
 		return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-			ChatID: session.ChatID,
-			Text:   "Por favor, describe qué has comido en un mensaje de texto.",
+			ChatID:    session.ChatID,
+			Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nPor favor, describe qué has comido en un mensaje de texto\\.", session.Slug),
+			ParseMode: transport.TelegramMarkdownV2,
 		})
 	}
 
@@ -293,7 +297,7 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 		return s.failMealSession(ctx, session, "❌ Error interno al guardar la comida seleccionada.", eris.Wrap(err, "Marshal matched meal context"))
 	}
 
-	confirmText := buildSavedMealConfirmationText(matchedCandidate, mealCtx.MealType)
+	confirmText := buildSavedMealConfirmationText(session.Slug, matchedCandidate, mealCtx.MealType)
 	nowTS := clock.Timestamp()
 
 	session.State = StateAwaitingMealConfirmation
@@ -307,8 +311,9 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 	}
 
 	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-		ChatID: session.ChatID,
-		Text:   confirmText,
+		ChatID:    session.ChatID,
+		Text:      confirmText,
+		ParseMode: transport.TelegramMarkdownV2,
 		ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
 			InlineKeyboard: [][]transport.InlineKeyboardButton{{
 				{Text: "Sí", CallbackData: fmt.Sprintf("meal_confirm:yes:%s", session.Slug)},
@@ -331,10 +336,12 @@ func (s *Service) failMealSession(ctx context.Context, session *Session, userTex
 }
 
 func (s *Service) endMealSessionWithMessage(ctx context.Context, session *Session, state State, userText string) error {
+	text := fmt.Sprintf("*SomaBot \\#%s*\n\n%s", session.Slug, helper.EscapeText(userText))
+
 	session.State = state
 	session.Transcript = append(session.Transcript, Turn{
 		Role:      RoleBot,
-		Text:      userText,
+		Text:      text,
 		Timestamp: clock.Timestamp(),
 	})
 
@@ -348,7 +355,8 @@ func (s *Service) endMealSessionWithMessage(ctx context.Context, session *Sessio
 	}
 
 	return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-		ChatID: session.ChatID,
-		Text:   userText,
+		ChatID:    session.ChatID,
+		Text:      text,
+		ParseMode: transport.TelegramMarkdownV2,
 	})
 }

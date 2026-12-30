@@ -44,13 +44,14 @@ func buildMealPromptText(mealType nutrition.MealType, foodNames []string) string
 	return strings.TrimSpace(b.String())
 }
 
-func buildSavedMealConfirmationText(candidate *nutrition.SavedMealCandidate, mealType nutrition.MealType) string {
+func buildSavedMealConfirmationText(sessionSlug string, candidate *nutrition.SavedMealCandidate, mealType nutrition.MealType) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "¿Quieres registrar esta comida guardada? (%s)\n", mealTypeLabel(mealType))
-	fmt.Fprintf(&b, "%s\n", candidate.Name)
+	fmt.Fprintf(&b, "*SomaBot \\#%s*\n\n", sessionSlug)
+	fmt.Fprintf(&b, "¿Quieres registrar esta comida guardada? \\(%s\\)\n", helper.EscapeText(mealTypeLabel(mealType)))
+	fmt.Fprintf(&b, "*%s*\n", helper.EscapeText(candidate.Name))
 	for _, food := range candidate.Foods {
-		fmt.Fprintf(&b, "• %s\n", food)
+		fmt.Fprintf(&b, "• %s\n", helper.EscapeText(food))
 	}
 
 	return strings.TrimSpace(b.String())

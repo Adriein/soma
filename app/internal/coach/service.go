@@ -80,13 +80,15 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 			return s.handleMealDescriptionReply(ctx, session, input)
 		case StateAwaitingMealConfirmation:
 			return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-				ChatID: chatID,
-				Text:   "Por favor, confirma o rechaza la comida propuesta usando los botones de arriba.",
+				ChatID:    chatID,
+				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\nPor favor, confirma o rechaza la comida propuesta usando los botones de arriba\\.", session.Slug),
+				ParseMode: transport.TelegramMarkdownV2,
 			})
 		case StateRegisteringMeal:
 			return s.bot.SendMessage(ctx, transport.TelegramOutgoingMessage{
-				ChatID: chatID,
-				Text:   "⏳ Estoy registrando tu comida, espera un momento.",
+				ChatID:    chatID,
+				Text:      fmt.Sprintf("*SomaBot \\#%s*\n\n⏳ Estoy registrando tu comida, espera un momento\\.", session.Slug),
+				ParseMode: transport.TelegramMarkdownV2,
 			})
 		}
 	}

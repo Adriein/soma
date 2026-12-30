@@ -37,7 +37,8 @@ func New(
 
 func (w *Worker) Start(ctx context.Context) {
 	go func() {
-		for {
+		w.runScheduledTask(ctx, nutrition.MealBreakfast)
+		/*for {
 			now := clock.Now()
 			next := nextRun(now)
 			timer := time.NewTimer(next.Sub(now))
@@ -49,7 +50,7 @@ func (w *Worker) Start(ctx context.Context) {
 			case <-timer.C:
 				w.runScheduledTask(ctx, mealTypeForHour(next.Hour()))
 			}
-		}
+		}*/
 	}()
 }
 
@@ -108,6 +109,28 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 				"error", err,
 			)
 			continue
+		}
+
+		if len(meals) == 0 {
+			payload := transport.TelegramOutgoingMessage{
+				ChatID: cust.TelegramChatID,
+				Text:   "No hemos encontrado ninguna comida en el diario, abortamos el registro?",
+				ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
+					InlineKeyboard: [][]transport.InlineKeyboardButton{{
+						{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s", lastWeek.Format(time.RFC3339))},
+						{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s", lastWeek.Format(time.RFC3339))},
+					}},
+				},
+			}
+
+			if err := w.telegram.SendMessage(ctx, payload); err != nil {
+				w.logger.Error("Scheduled coach worker failed to send meal prompt",
+					"chat_id", cust.TelegramChatID,
+					"meal_type", mealType,
+					"error", err,
+				)
+			}
+
 		}
 
 		var foodNames []string
