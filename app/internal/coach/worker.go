@@ -37,8 +37,7 @@ func New(
 
 func (w *Worker) Start(ctx context.Context) {
 	go func() {
-		w.runScheduledTask(ctx, nutrition.MealBreakfast)
-		/*for {
+		for {
 			now := clock.Now()
 			next := nextRun(now)
 			timer := time.NewTimer(next.Sub(now))
@@ -50,7 +49,7 @@ func (w *Worker) Start(ctx context.Context) {
 			case <-timer.C:
 				w.runScheduledTask(ctx, mealTypeForHour(next.Hour()))
 			}
-		}*/
+		}
 	}()
 }
 
