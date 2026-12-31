@@ -11,6 +11,7 @@ import (
 
 	"github.com/adriein/soma/app/internal/coach"
 	"github.com/adriein/soma/app/internal/customer"
+	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/adriein/soma/app/pkg/transport"
 	"github.com/rotisserie/eris"
@@ -194,10 +195,17 @@ func (w *Worker) isDuplicateCallback(callbackID string) bool {
 
 func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, parts []string) error {
 	if len(parts) < 3 || parts[2] == "" {
-		return eris.New("callback query missing meal date")
+		return eris.New("callback query missing meal type and date")
 	}
 
-	mealDate, err := time.Parse(time.RFC3339, parts[2])
+	payload := strings.SplitN(parts[2], ":", 2)
+	if len(payload) < 2 || payload[0] == "" || payload[1] == "" {
+		return eris.New("callback query missing meal type or date")
+	}
+
+	mealType := nutrition.MealType(payload[0])
+
+	mealDate, err := time.Parse(time.RFC3339, payload[1])
 	if err != nil {
 		return eris.Wrap(err, "parse meal date from callback data")
 	}
@@ -206,7 +214,7 @@ func (w *Worker) handleMealEatenCallback(ctx context.Context, chatID int64, part
 	case MealEatenYesAction:
 		return w.coachServ.AutoMealRegistration(ctx, chatID, mealDate)
 	case MealEatenNoAction:
-		return w.coachServ.StartAlternativeMealRegistration(ctx, chatID, mealDate)
+		return w.coachServ.StartAlternativeMealRegistration(ctx, chatID, mealDate, mealType)
 	default:
 		w.logger.Warn("Unknown meal_eaten callback action", "action", parts[1], "chat_id", chatID)
 		return nil

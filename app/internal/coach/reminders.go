@@ -49,7 +49,7 @@ func (s *Service) AutoMealRegistration(ctx context.Context, chatID int64, date t
 	return nil
 }
 
-func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID int64, sourceDate time.Time) error {
+func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID int64, sourceDate time.Time, mealType nutrition.MealType) error {
 	canStart, err := s.ensureNoActiveSession(ctx, chatID)
 	if err != nil {
 		return err
@@ -63,7 +63,7 @@ func (s *Service) StartAlternativeMealRegistration(ctx context.Context, chatID i
 
 	mealCtx := mealSessionContext{
 		Date:     sourceDate.AddDate(0, 0, 7).Format(time.RFC3339),
-		MealType: mealTypeForHour(sourceDate.In(clock.Location()).Hour()),
+		MealType: mealType,
 	}
 
 	ctxBytes, err := json.Marshal(mealCtx)
@@ -191,7 +191,7 @@ func (s *Service) ConfirmAlternativeMealRegistration(ctx context.Context, chatID
 		Verifier: cust.TokenVerifier,
 	}
 
-	if err := s.nutritionTool.RegisterSavedMeal(ctx, creds, mealCtx.SelectedMealID, mealDate, mealCtx.MealType); err != nil {
+	if err := s.nutritionTool.RegisterSavedMeal(ctx, creds, mealCtx.SelectedMealFoods, mealDate); err != nil {
 		return s.failMealSession(ctx, session, "❌ Error al registrar la comida seleccionada en FatSecret.", eris.Wrap(err, "Register saved meal"))
 	}
 
@@ -251,7 +251,7 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 		Verifier: cust.TokenVerifier,
 	}
 
-	candidates, err := s.nutritionTool.GetSavedMealCandidates(ctx, creds)
+	candidates, err := s.nutritionTool.GetSavedMeals(ctx, creds)
 	if err != nil {
 		return s.failMealSession(ctx, session, "❌ Error al obtener tus comidas guardadas de FatSecret.", eris.Wrap(err, "Fetch saved meal candidates"))
 	}
@@ -290,7 +290,7 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 
 	mealCtx.SelectedMealID = matchedCandidate.ID
 	mealCtx.SelectedMealName = matchedCandidate.Name
-	mealCtx.SelectedMealFoods = append([]string(nil), matchedCandidate.Foods...)
+	mealCtx.SelectedMealFoods = append([]*nutrition.Meal(nil), matchedCandidate.Foods...)
 
 	ctxBytes, err := json.Marshal(mealCtx)
 	if err != nil {

@@ -2,5 +2,5 @@
 User description: {{.Description}}
 
 Available Saved Meals:
-{{range .Candidates}}- ID: {{.ID}} | Name: {{.Name}} | Meal Slot: {{.MealType}} | Foods: {{range $i, $f := .Foods}}{{if $i}}, {{end}}{{$f}}{{end}}
+{{range .Candidates}}- ID: {{.ID}} | Name: {{.Name}} | Meal Slot: {{.MealType}} | Foods: {{range $i, $f := .Foods}}{{if $i}}, {{end}}{{$f.Name}}{{end}}
 {{end}}{{end}}

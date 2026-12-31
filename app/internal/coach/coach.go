@@ -106,5 +106,5 @@ type mealSessionContext struct {
 	MealType          nutrition.MealType `json:"mealType"`
 	SelectedMealID    string             `json:"selectedMealId,omitempty"`
 	SelectedMealName  string             `json:"selectedMealName,omitempty"`
-	SelectedMealFoods []string           `json:"selectedMealFoods,omitempty"`
+	SelectedMealFoods []*nutrition.Meal  `json:"selectedMealFoods,omitempty"`
 }

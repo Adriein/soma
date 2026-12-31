@@ -20,16 +20,15 @@ type Provider interface {
 	GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error)
 	GetFoodInSavedMeal(ctx context.Context, creds Credentials, mealID int) ([]*Meal, error)
 	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
-	RegisterSavedMeal(ctx context.Context, creds Credentials, savedMealID string, date time.Time, mealType MealType) error
+	RegisterSavedMeal(ctx context.Context, creds Credentials, foods []*Meal, date time.Time) error
 }
 
 type NutritionTool interface {
 	GetMealsFromDaysAgo(ctx context.Context, creds Credentials, days int) ([]*Meal, error)
 	GetMealsOnDate(ctx context.Context, creds Credentials, date time.Time) ([]*Meal, error)
-	GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error)
-	GetSavedMealCandidates(ctx context.Context, creds Credentials) ([]*SavedMealCandidate, error)
+	GetSavedMeals(ctx context.Context, creds Credentials) ([]*SavedMealCandidate, error)
 	CopyMealFromDate(ctx context.Context, creds Credentials, date time.Time) error
-	RegisterSavedMeal(ctx context.Context, creds Credentials, savedMealID string, date time.Time, mealType MealType) error
+	RegisterSavedMeal(ctx context.Context, creds Credentials, foods []*Meal, date time.Time) error
 }
 
 type Tool struct {
@@ -64,36 +63,7 @@ func (t *Tool) GetMealsOnDate(ctx context.Context, creds Credentials, date time.
 	return meals, nil
 }
 
-func (t *Tool) GetSavedMeals(ctx context.Context, creds Credentials) ([]*Meal, error) {
-	savedMeals, err := t.provider.GetSavedMeals(ctx, creds)
-	if err != nil {
-		return nil, eris.Wrap(err, "Error fetching saved meals")
-	}
-
-	var meals []*Meal
-	for _, savedMeal := range savedMeals {
-		mealID, err := strconv.Atoi(savedMeal.ID)
-		if err != nil {
-			return nil, eris.Wrapf(err, "Invalid saved meal ID %q", savedMeal.ID)
-		}
-
-		foods, err := t.provider.GetFoodInSavedMeal(ctx, creds, mealID)
-		if err != nil {
-			return nil, eris.Wrapf(err, "Error fetching foods in saved meal %d", mealID)
-		}
-
-		for _, food := range foods {
-			if food.Meal == "" {
-				food.Meal = savedMeal.Meal
-			}
-			meals = append(meals, food)
-		}
-	}
-
-	return meals, nil
-}
-
-func (t *Tool) GetSavedMealCandidates(ctx context.Context, creds Credentials) ([]*SavedMealCandidate, error) {
+func (t *Tool) GetSavedMeals(ctx context.Context, creds Credentials) ([]*SavedMealCandidate, error) {
 	savedMeals, err := t.provider.GetSavedMeals(ctx, creds)
 	if err != nil {
 		return nil, eris.Wrap(err, "Error fetching saved meals")
@@ -111,17 +81,12 @@ func (t *Tool) GetSavedMealCandidates(ctx context.Context, creds Credentials) ([
 			return nil, eris.Wrapf(err, "Error fetching foods in saved meal %d", mealID)
 		}
 
-		foodNames := make([]string, 0, len(foods))
-		for _, food := range foods {
-			foodNames = append(foodNames, food.Name)
-		}
-
 		candidates = append(candidates, &SavedMealCandidate{
 			ID:          savedMeal.ID,
 			Name:        savedMeal.Name,
 			Description: savedMeal.Description,
 			MealType:    savedMeal.Meal,
-			Foods:       foodNames,
+			Foods:       foods,
 		})
 	}
 
@@ -136,8 +101,8 @@ func (t *Tool) CopyMealFromDate(ctx context.Context, creds Credentials, date tim
 	return nil
 }
 
-func (t *Tool) RegisterSavedMeal(ctx context.Context, creds Credentials, savedMealID string, date time.Time, mealType MealType) error {
-	if err := t.provider.RegisterSavedMeal(ctx, creds, savedMealID, date, mealType); err != nil {
+func (t *Tool) RegisterSavedMeal(ctx context.Context, creds Credentials, foods []*Meal, date time.Time) error {
+	if err := t.provider.RegisterSavedMeal(ctx, creds, foods, date); err != nil {
 		return eris.Wrap(err, "registering saved meal")
 	}
 

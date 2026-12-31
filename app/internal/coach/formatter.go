@@ -51,7 +51,7 @@ func buildSavedMealConfirmationText(sessionSlug string, candidate *nutrition.Sav
 	fmt.Fprintf(&b, "¿Quieres registrar esta comida guardada? \\(%s\\)\n", helper.EscapeText(mealTypeLabel(mealType)))
 	fmt.Fprintf(&b, "*%s*\n", helper.EscapeText(candidate.Name))
 	for _, food := range candidate.Foods {
-		fmt.Fprintf(&b, "• %s\n", helper.EscapeText(food))
+		fmt.Fprintf(&b, "• %s\n", helper.EscapeText(food.Name))
 	}
 
 	return strings.TrimSpace(b.String())

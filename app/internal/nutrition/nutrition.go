@@ -41,5 +41,5 @@ type SavedMealCandidate struct {
 	Name        string
 	Description string
 	MealType    MealType
-	Foods       []string
+	Foods       []*Meal
 }

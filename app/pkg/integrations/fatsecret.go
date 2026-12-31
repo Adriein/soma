@@ -370,8 +370,48 @@ func (fs *FatSecret) GetFoodInSavedMeal(ctx context.Context, creds nutrition.Cre
 	return meals, nil
 }
 
-func (fs *FatSecret) RegisterSavedMeal(ctx context.Context, creds nutrition.Credentials, savedMealID string, date time.Time, mealType nutrition.MealType) error {
-	return eris.New("RegisterSavedMeal not implemented")
+func (fs *FatSecret) RegisterSavedMeal(ctx context.Context, creds nutrition.Credentials, foods []*nutrition.Meal, date time.Time) error {
+	if len(foods) == 0 {
+		return eris.New("No foods provided to register saved meal")
+	}
+
+	const secondsInDay = 24 * 60 * 60
+	daysSince1970 := date.Unix() / secondsInDay
+
+	for _, food := range foods {
+		params := map[string]string{
+			"oauth_token":     creds.Token,
+			"food_id":         food.FoodID,
+			"food_entry_name": food.Name,
+			"serving_id":      food.ServingID,
+			"number_of_units": food.NumberOfUnits,
+			"meal":            strings.ToLower(string(food.Meal)),
+			"date":            strconv.FormatInt(daysSince1970, 10),
+			"format":          "json",
+		}
+
+		body, err := fs.makeRequestAuth(
+			http.MethodPost,
+			"https://platform.fatsecret.com/rest/food-entries/v1",
+			params,
+			creds.Secret,
+		)
+		if err != nil {
+			return eris.Wrapf(err, "Error creating food entry for %q", food.Name)
+		}
+
+		var apiErr struct {
+			Error *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(body, &apiErr); err == nil && apiErr.Error != nil {
+			return eris.Errorf("FatSecret error creating food entry for %q (code %d): %s", food.Name, apiErr.Error.Code, apiErr.Error.Message)
+		}
+	}
+
+	return nil
 }
 
 func toNutritionMeal(fsMeal *DiaryMeal) *nutrition.Meal {

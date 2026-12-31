@@ -32,7 +32,7 @@ type CoachService interface {
 	RunSession(ctx context.Context, chatID int64) error
 	CancelSession(ctx context.Context, chatID int64) error
 	AutoMealRegistration(ctx context.Context, chatID int64, date time.Time) error
-	StartAlternativeMealRegistration(ctx context.Context, chatID int64, sourceDate time.Time) error
+	StartAlternativeMealRegistration(ctx context.Context, chatID int64, sourceDate time.Time, mealType nutrition.MealType) error
 	ConfirmAlternativeMealRegistration(ctx context.Context, chatID int64, pendingID string, confirmed bool) error
 }
 

@@ -117,8 +117,8 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 				Text:   "No hemos encontrado ninguna comida en el diario, abortamos el registro?",
 				ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
 					InlineKeyboard: [][]transport.InlineKeyboardButton{{
-						{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s", lastWeek.Format(time.RFC3339))},
-						{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s", lastWeek.Format(time.RFC3339))},
+						{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s:%s", mealType, lastWeek.Format(time.RFC3339))},
+						{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s:%s", mealType, lastWeek.Format(time.RFC3339))},
 					}},
 				},
 			}
@@ -150,8 +150,8 @@ func (w *Worker) runScheduledTask(ctx context.Context, mealType nutrition.MealTy
 			Text:   buildMealPromptText(mealType, foodNames),
 			ReplyMarkup: &transport.TelegramInlineKeyboardMarkup{
 				InlineKeyboard: [][]transport.InlineKeyboardButton{{
-					{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s", lastWeek.Format(time.RFC3339))},
-					{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s", lastWeek.Format(time.RFC3339))},
+					{Text: "Sí", CallbackData: fmt.Sprintf("meal_eaten:yes:%s:%s", mealType, lastWeek.Format(time.RFC3339))},
+					{Text: "No", CallbackData: fmt.Sprintf("meal_eaten:no:%s:%s", mealType, lastWeek.Format(time.RFC3339))},
 				}},
 			},
 		}
