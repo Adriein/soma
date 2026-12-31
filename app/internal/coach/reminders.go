@@ -290,7 +290,15 @@ func (s *Service) handleMealDescriptionReply(ctx context.Context, session *Sessi
 
 	mealCtx.SelectedMealID = matchedCandidate.ID
 	mealCtx.SelectedMealName = matchedCandidate.Name
-	mealCtx.SelectedMealFoods = append([]*nutrition.Meal(nil), matchedCandidate.Foods...)
+	mealCtx.SelectedMealFoods = make([]*nutrition.Meal, 0, len(matchedCandidate.Foods))
+	for _, food := range matchedCandidate.Foods {
+		if food == nil {
+			continue
+		}
+		foodCopy := *food
+		foodCopy.Meal = mealCtx.MealType
+		mealCtx.SelectedMealFoods = append(mealCtx.SelectedMealFoods, &foodCopy)
+	}
 
 	ctxBytes, err := json.Marshal(mealCtx)
 	if err != nil {
