@@ -149,9 +149,10 @@ func (s *Service) RunSession(ctx context.Context, chatID int64) error {
 		}
 
 		data := AssessmentData{
-			Days:    session.EvalDays,
-			Profile: cust,
-			Plan:    strings.TrimSpace(prompts.InitialPlan),
+			Days:     session.EvalDays,
+			WeightKg: session.WeightKg,
+			Profile:  cust,
+			Plan:     strings.TrimSpace(prompts.InitialPlan),
 		}
 
 		meals, err := s.collectMeals(ctx, session.Slug, &data)
@@ -329,6 +330,7 @@ func (s *Service) collectWorkouts(ctx context.Context, sessionID string, data *A
 }
 
 type coordinatorInput struct {
+	WeightKg  float64
 	Profile   *customer.Customer
 	Nutrition *integrations.AgentReport
 	Training  *integrations.AgentReport
@@ -356,6 +358,7 @@ func (s *Service) aiAssessment(ctx context.Context, sessionID string, data *Asse
 	}
 
 	coordinatorReport, err := s.runAgent(ctx, prompts.AgentCoordinator, &coordinatorInput{
+		WeightKg:  data.WeightKg,
 		Profile:   data.Profile,
 		Nutrition: nutritionReport,
 		Training:  trainingReport,

@@ -1,5 +1,6 @@
 {{define "profile"}}<perfil_usuario>
-- Datos base: Hombre, nacido el 30 de julio de 1991, 69 kg de peso (referencia inicial 69–70 kg), 183 cm de altura.
+- Datos base: Hombre, nacido el 30 de julio de 1991, 69 kg de peso (referencia inicial 69–70 kg), 183 cm de altura.{{if .WeightKg}}
+- Peso actual esta semana: {{printf "%.1f" .WeightKg}} kg.{{end}}
 - Contornos de referencia: Pecho 101 cm | Cintura 71 cm | Cadera 86 cm | Cuádriceps 53,5 cm | Gemelo 36 cm | Bíceps contraído 35 cm.
 - Objetivo principal: Recomposición y volumen limpio controlado (ganar +4 a +5 kg de masa magra en 24 meses a ~0,15–0,20 kg/mes con mínimo aumento de grasa, manteniendo la cintura cerca de ~71 cm), optimizando la salud metabólica, la microbiota intestinal, la fuerza funcional y la longevidad articular.
 - Restricciones y preferencias alimentarias:

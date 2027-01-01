@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/adriein/soma/app/internal/customer"
 	"github.com/adriein/soma/app/internal/nutrition"
 	"github.com/adriein/soma/app/internal/workout"
+	"github.com/adriein/soma/app/pkg/helper"
 	"github.com/adriein/soma/app/pkg/helper/clock"
 	"github.com/adriein/soma/app/pkg/integrations"
 	"github.com/adriein/soma/app/pkg/transport"
@@ -23,6 +25,8 @@ type ctxKey string
 const (
 	AssessmentChunkMaxCharLength        = 2000
 	MaxEvalDays                         = 90
+	MinWeightKg                         = 20.0
+	MaxWeightKg                         = 300.0
 	CtxSessionID                 ctxKey = "SessionID"
 )
 
@@ -114,9 +118,29 @@ func (s *Service) HandleReply(ctx context.Context, chatID int64, input string) e
 		}
 
 		session.EvalDays = days
+		session.State = StateAwaitingWeight
+
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\.\n\n⚖️ ¿Cuál es tu peso de esta semana \\(en kg\\)?", session.Slug, days)
+		if err := s.sendBotTurn(ctx, session, reply); err != nil {
+			return err
+		}
+
+	case StateAwaitingWeight:
+		weight, ok := parseWeightKg(trimmed)
+		if !ok {
+			reply := fmt.Sprintf("*SomaBot \\#%s*\n\n⚖️ Por favor, indica un peso válido en kg \\(entre %.0f y %.0f, por ejemplo 69\\.5\\)\\.", session.Slug, MinWeightKg, MaxWeightKg)
+			if err := s.sendBotTurn(ctx, session, reply); err != nil {
+				return err
+			}
+
+			return nil
+		}
+
+		session.WeightKg = weight
 		session.State = StateAwaitingAction
 
-		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Perfecto, analizaré %d días\\. Responde */run* para iniciar el análisis o */cancel* para cancelar la sesión\\.", session.Slug, days)
+		formattedWeight := helper.EscapeText(strconv.FormatFloat(weight, 'f', -1, 64))
+		reply := fmt.Sprintf("*SomaBot \\#%s*\n\n✅ Peso registrado \\(%s kg\\)\\. Responde */run* para iniciar el análisis o */cancel* para cancelar la sesión\\.", session.Slug, formattedWeight)
 		if err := s.sendBotTurn(ctx, session, reply); err != nil {
 			return err
 		}
@@ -313,4 +337,18 @@ func (s *Service) sendBotTurn(ctx context.Context, session *Session, text string
 	})
 
 	return nil
+}
+
+func parseWeightKg(input string) (float64, bool) {
+	normalized := strings.ReplaceAll(strings.TrimSpace(input), ",", ".")
+	weight, err := strconv.ParseFloat(normalized, 64)
+	if err != nil || math.IsNaN(weight) || math.IsInf(weight, 0) {
+		return 0, false
+	}
+
+	if weight < MinWeightKg || weight > MaxWeightKg {
+		return 0, false
+	}
+
+	return weight, true
 }

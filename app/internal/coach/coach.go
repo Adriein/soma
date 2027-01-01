@@ -16,6 +16,7 @@ type State string
 
 const (
 	StateAwaitingDays             State = "awaiting_days"
+	StateAwaitingWeight           State = "awaiting_weight"
 	StateAwaitingAction           State = "awaiting_action" // e.g., "run" to evaluate, "cancel"
 	StateRunning                  State = "running"
 	StateAwaitingMealDescription  State = "awaiting_meal_description"
@@ -47,6 +48,7 @@ type Session struct {
 	ChatID     int64     `json:"chatId"`
 	State      State     `json:"state"`
 	EvalDays   int       `json:"evalDays,omitempty"`
+	WeightKg   float64   `json:"weightKg,omitempty"`
 	Transcript []Turn    `json:"transcript"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -88,6 +90,7 @@ type DiaryEntry struct {
 
 type AssessmentData struct {
 	Days     int
+	WeightKg float64
 	Profile  *customer.Customer
 	Diet     []*DiaryEntry
 	Workouts []*workout.Workout

@@ -64,10 +64,11 @@ func (r *SQLiteSessionRepository) insertSession(ctx context.Context, tx *sql.Tx,
 			socs_chat_id,
 			socs_state,
 			socs_eval_days,
+			socs_weight_kg,
 			socs_date_add,
 			socs_date_upd
 		)
-		VALUES (?, ?, ?, ?, datetime('now'), datetime('now'));
+		VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'));
 	`
 
 	res, err := tx.ExecContext(
@@ -77,6 +78,7 @@ func (r *SQLiteSessionRepository) insertSession(ctx context.Context, tx *sql.Tx,
 		session.ChatID,
 		session.State,
 		session.EvalDays,
+		session.WeightKg,
 	)
 	if err != nil {
 		return eris.Wrap(err, "Error inserting session")
@@ -99,6 +101,7 @@ func (r *SQLiteSessionRepository) updateSession(ctx context.Context, tx *sql.Tx,
 			socs_chat_id   = ?,
 			socs_state     = ?,
 			socs_eval_days = ?,
+			socs_weight_kg = ?,
 			socs_date_upd  = datetime('now')
 		WHERE socs_id = ?;
 	`
@@ -110,6 +113,7 @@ func (r *SQLiteSessionRepository) updateSession(ctx context.Context, tx *sql.Tx,
 		session.ChatID,
 		session.State,
 		session.EvalDays,
+		session.WeightKg,
 		session.ID,
 	)
 	if err != nil {
@@ -175,6 +179,7 @@ func (r *SQLiteSessionRepository) GetActiveByChatID(ctx context.Context, chatID 
 			socs_chat_id,
 			socs_state,
 			socs_eval_days,
+			socs_weight_kg,
 			socs_date_add,
 			socs_date_upd
 		FROM so_coach_session
@@ -190,6 +195,7 @@ func (r *SQLiteSessionRepository) GetActiveByChatID(ctx context.Context, chatID 
 		&s.ChatID,
 		&s.State,
 		&s.EvalDays,
+		&s.WeightKg,
 		&s.CreatedAt,
 		&s.UpdatedAt,
 	); err != nil {
