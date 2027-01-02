@@ -10,6 +10,7 @@ const (
 	FatSecretClientId     = "FAT_SECRET_CLIENT_ID"
 	FatSecretApiKeyOauth1 = "FAT_SECRET_API_KEY_OAUTH_1"
 	HevyProfileDir        = "HEVY_PROFILE_DIR"
+	LogDir                = "LOG_DIR"
 )
 
 const (

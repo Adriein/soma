@@ -3,9 +3,11 @@ package internal
 
 import (
 	"database/sql"
+	"io"
 	"log"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/adriein/soma/app/database"
@@ -33,6 +35,13 @@ type App struct {
 	Database *sql.DB
 	Modules  *Modules
 	Logger   *slog.Logger
+	logFile  *os.File
+}
+
+func (a *App) Close() {
+	if a.logFile != nil {
+		_ = a.logFile.Close()
+	}
 }
 
 func NewApp() *App {
@@ -63,19 +72,37 @@ func NewApp() *App {
 		log.Fatal(envCheckerErr.Error())
 	}
 
-	logger := initLogger(env)
+	logger, logFile := initLogger(env)
 
 	db := database.New()
+
+	if env != constants.Dev {
+		applied, migrateErr := database.MigrateUp(db)
+		if migrateErr != nil {
+			log.Fatal(migrateErr.Error())
+		}
+		if applied > 0 {
+			logger.Info("Applied database migrations", "count", applied)
+		}
+	}
+
 	modules := initModules(db, logger)
 
 	return &App{
 		Database: db,
 		Modules:  modules,
 		Logger:   logger,
+		logFile:  logFile,
 	}
 }
 
-func initLogger(env string) *slog.Logger {
+const (
+	defaultLogDir = "./logs"
+	logFileName   = "soma.log"
+	logMaxAge     = 7 * 24 * time.Hour
+)
+
+func initLogger(env string) (*slog.Logger, *os.File) {
 	lvl := slog.LevelInfo
 
 	if env != constants.Prod {
@@ -96,10 +123,41 @@ func initLogger(env string) *slog.Logger {
 	}
 
 	if env == constants.Dev {
-		return slog.New(slog.NewTextHandler(os.Stdout, opts))
+		return slog.New(slog.NewTextHandler(os.Stdout, opts)), nil
 	}
 
-	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	logDir := os.Getenv(constants.LogDir)
+	if logDir == "" {
+		logDir = defaultLogDir
+	}
+
+	logFile, err := openLogFile(logDir, logMaxAge, time.Now())
+	if err != nil {
+		log.Fatal(err.Error())
+	}
+
+	var out io.Writer = logFile
+	return slog.New(slog.NewJSONHandler(out, opts)), logFile
+}
+
+func openLogFile(logDir string, maxAge time.Duration, now time.Time) (*os.File, error) {
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return nil, err
+	}
+
+	logPath := filepath.Join(logDir, logFileName)
+
+	if info, err := os.Stat(logPath); err == nil {
+		if now.Sub(info.ModTime()) > maxAge {
+			if removeErr := os.Remove(logPath); removeErr != nil {
+				return nil, removeErr
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	return os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }
 
 func initModules(db *sql.DB, logger *slog.Logger) *Modules {
