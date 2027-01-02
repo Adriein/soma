@@ -51,8 +51,6 @@ func NewApp() *App {
 		if dotenvErr := loadDotEnv(); dotenvErr != nil {
 			log.Fatal("Error loading .env file")
 		}
-
-		env = os.Getenv(constants.Env)
 	}
 
 	logger, logFile := initLogger(env)
