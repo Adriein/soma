@@ -4,6 +4,7 @@ package clock
 import (
 	"fmt"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/rotisserie/eris"
 )

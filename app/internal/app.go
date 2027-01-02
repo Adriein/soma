@@ -45,18 +45,20 @@ func (a *App) Close() {
 }
 
 func NewApp() *App {
-	if err := clock.SetTimeZone("Europe/Madrid"); err != nil {
-		log.Fatal(err.Error())
-	}
-
 	env := os.Getenv(constants.Env)
 
 	if env != constants.Prod {
-		dotenvErr := godotenv.Load()
-
-		if dotenvErr != nil {
+		if dotenvErr := loadDotEnv(); dotenvErr != nil {
 			log.Fatal("Error loading .env file")
 		}
+
+		env = os.Getenv(constants.Env)
+	}
+
+	logger, logFile := initLogger(env)
+
+	if err := clock.SetTimeZone("Europe/Madrid"); err != nil {
+		log.Fatal(err.Error())
 	}
 
 	checker := helper.NewEnvVarChecker(
@@ -71,8 +73,6 @@ func NewApp() *App {
 	if envCheckerErr := checker.Check(); envCheckerErr != nil {
 		log.Fatal(envCheckerErr.Error())
 	}
-
-	logger, logFile := initLogger(env)
 
 	db := database.New()
 
@@ -136,8 +136,23 @@ func initLogger(env string) (*slog.Logger, *os.File) {
 		log.Fatal(err.Error())
 	}
 
-	var out io.Writer = logFile
+	log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+
+	out := io.MultiWriter(os.Stdout, logFile)
 	return slog.New(slog.NewJSONHandler(out, opts)), logFile
+}
+
+func loadDotEnv() error {
+	if err := godotenv.Load(); err == nil {
+		return nil
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+
+	return godotenv.Load(filepath.Join(filepath.Dir(exePath), ".env"))
 }
 
 func openLogFile(logDir string, maxAge time.Duration, now time.Time) (*os.File, error) {
